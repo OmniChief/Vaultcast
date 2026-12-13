@@ -38,6 +38,9 @@
 :focus { outline: none; }
 :focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-offset); }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 1px; }
+html.tv-remote-device :focus { outline: 3px solid #f8dc8a; outline-offset: 4px; }
+html.tv-remote-device .card:focus, html.tv-remote-device .btn:focus, html.tv-remote-device .mode-tab:focus,
+html.tv-remote-device .subnav-btn:focus, html.tv-remote-device .icon-btn:focus { box-shadow: 0 0 0 5px rgba(248,220,138,.24); }
 
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }

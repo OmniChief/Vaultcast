@@ -4,7 +4,7 @@
   var API = BASE + 'api';
   var viewingApi = BASE + 'netplay/application';
   var tvSelectPicker = /(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent || '');
-  if(tvSelectPicker)document.documentElement.classList.add('tv-poster-device');
+  if(tvSelectPicker){document.documentElement.classList.add('tv-poster-device','tv-remote-device');}
   var _navSilent = false;
   function streamPlayUrl(url){
     if (!url) return url;
@@ -17645,6 +17645,43 @@ function viewCollectionDetail(){
       if (box) { box.focus(); box.select && box.select(); }
     }
   });
+
+  // Some TV browsers expose the remote as arrow keys but do not implement
+  // spatial navigation. Move focus geometrically between visible controls.
+  if(tvSelectPicker){
+    var remoteSelector='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    function remoteEditable(node){var tag=(node&&node.tagName||'').toLowerCase();return tag==='input'||tag==='textarea'||tag==='select'||!!(node&&node.isContentEditable);}
+    function remoteVisible(node){
+      if(!node||node.disabled||node.getAttribute('aria-hidden')==='true')return false;
+      var rect=node.getBoundingClientRect();if(rect.width<2||rect.height<2)return false;
+      var style=window.getComputedStyle(node);return style.display!=='none'&&style.visibility!=='hidden'&&style.visibility!=='collapse'&&Number(style.opacity)!==0;
+    }
+    function remoteMove(direction){
+      var current=document.activeElement;
+      if(remoteEditable(current))return false;
+      var nodes=document.querySelectorAll(remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
+      if(!origin){for(var f=0;f<nodes.length;f++){if(remoteVisible(nodes[f])){nodes[f].focus();nodes[f].scrollIntoView({block:'nearest',inline:'nearest'});return true;}}return false;}
+      var ox=origin.left+origin.width/2,oy=origin.top+origin.height/2,best=null,bestScore=Infinity;
+      for(var i=0;i<nodes.length;i++){
+        var node=nodes[i];if(node===current||!remoteVisible(node))continue;
+        var rect=node.getBoundingClientRect(),dx=rect.left+rect.width/2-ox,dy=rect.top+rect.height/2-oy;
+        var primary=direction==='left'?-dx:direction==='right'?dx:direction==='up'?-dy:dy;
+        if(primary<2)continue;
+        var secondary=direction==='left'||direction==='right'?Math.abs(dy):Math.abs(dx);
+        var score=primary+secondary*1.65;
+        if(score<bestScore){best=node;bestScore=score;}
+      }
+      if(!best)return false;
+      best.focus();best.scrollIntoView({block:'nearest',inline:'nearest'});return true;
+    }
+    document.addEventListener('keydown',function(event){
+      var directions={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'},direction=directions[event.key];
+      if(!direction||remoteEditable(event.target)||document.getElementById('player-overlay'))return;
+      if(remoteMove(direction)){event.preventDefault();event.stopPropagation();}
+    },true);
+    document.addEventListener('focusin',function(event){if(remoteVisible(event.target))event.target.classList.add('tv-remote-focused');});
+    document.addEventListener('focusout',function(event){if(event.target&&event.target.classList)event.target.classList.remove('tv-remote-focused');});
+  }
 
   /* helpers for assets/js/matching.js (Ingest inbox / Fix matching / Label reports) */
   window.NSApp = { grantPoints:grantContributionPoints, h: h, swap: swapChildren, api: api, toast: toast, dialog: permissionDialog, base: BASE, rowEl: rowEl, emptyState: emptyState, confirmDialog: confirmDialog, render: render, state: state, can:can,
