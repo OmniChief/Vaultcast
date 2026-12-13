@@ -2453,7 +2453,7 @@ function confirmDialog(message, opts){
     }
     if (!st) {
       _navSilent=true;
-      applyRoute().then(function(){render();replaceNav();}).catch(function(){state.view='home';state.hubTab='overview';state.cinemaId=null;render();}).then(function(){_navSilent=false;});
+      applyRoute().then(function(){render();replaceNav();}).catch(function(){state.view='home';state.hubTab='overview';state.cinemaId=null;render();}).then(function(){_navSilent=false;focusPersistentPlayerAfterRemoteBack();});
       return;
     }
     _navSilent = true;
@@ -2478,6 +2478,19 @@ function confirmDialog(message, opts){
     if (st.searchQuery != null) state.searchQuery = st.searchQuery;
     render();
     _navSilent = false;
+    focusPersistentPlayerAfterRemoteBack();
+  }
+  function focusPersistentPlayerAfterRemoteBack(){
+    if(!tvSelectPicker)return;
+    setTimeout(function(){
+      var shell=miniVideo&&miniVideo.shell&&miniVideo.shell.isConnected?miniVideo.shell:null;
+      if(!shell&&radioState&&radioState.bar&&radioState.bar.isConnected)shell=radioState.bar;
+      if(!shell)return;
+      var active=document.activeElement;
+      if(active&&active!==document.body&&active!==document.documentElement&&document.documentElement.contains(active))return;
+      var control=shell.querySelector('.video-mini-return,.radio-bar-station,button');
+      if(control){control.focus();control.scrollIntoView({block:'nearest',inline:'nearest'});}
+    },0);
   }
   window.addEventListener('popstate', onAppPopState);
 
@@ -17676,7 +17689,10 @@ function viewCollectionDetail(){
     }
     document.addEventListener('keydown',function(event){
       var directions={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'},direction=directions[event.key];
-      if(!direction||remoteEditable(event.target)||document.getElementById('player-overlay'))return;
+      var player=document.getElementById('player-overlay');
+      // Leave the active full player in charge of playback keys, but keep page
+      // navigation available while playback is docked in the mini player.
+      if(!direction||remoteEditable(event.target)||(player&&!player.classList.contains('player-mini')))return;
       if(remoteMove(direction)){event.preventDefault();event.stopPropagation();}
     },true);
     document.addEventListener('focusin',function(event){if(remoteVisible(event.target))event.target.classList.add('tv-remote-focused');});
