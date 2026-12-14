@@ -3,7 +3,7 @@
   var BASE = window.__STREAM_BASE__ || '/';
   var API = BASE + 'api';
   var viewingApi = BASE + 'netplay/application';
-  var tvSelectPicker = /(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent || '');
+  var tvSelectPicker = /(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent || '') || !!window.PalmSystem;
   if(tvSelectPicker){document.documentElement.classList.add('tv-poster-device','tv-remote-device');}
   var _navSilent = false;
   function streamPlayUrl(url){
