@@ -247,7 +247,11 @@
       if (document.querySelector('.confirm-overlay, .hub-modal-backdrop')) return;
       /* Inline on a detail page, keys belong to the page unless the player is focused, hovered or full screen. */
       var fs = document.fullscreenElement || document.webkitFullscreenElement;
-      var owns = (fs && (fs === overlay || overlay.contains(fs))) || overlay.contains(document.activeElement) || overlay.matches(':hover') || (!overlay.classList.contains('player-inline') && !overlay.closest('.video-mini-player'));
+      // The inline player is part of the page, but must not own TV arrows just
+      // because video playback started or the pointer is resting over it. Remote
+      // arrows navigate the library unless controls were deliberately focused.
+      var tvRemote=/(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent||'');
+      var owns = (fs && (fs === overlay || overlay.contains(fs))) || overlay.contains(document.activeElement) || (!tvRemote&&overlay.matches(':hover')) || (!overlay.classList.contains('player-inline') && !overlay.closest('.video-mini-player'));
       if (!owns) return;
       var k = e.key, step = 0;
       if (k === ' ' || k === 'k' || k === 'K') { if (k === ' ' && tag === 'button') return; e.preventDefault(); togglePlay(); return; }
@@ -8298,6 +8302,11 @@ try {
       if(overlay.classList.contains('player-mini'))return;
       if(e.target&&e.target.closest&&e.target.closest('.tv-select-picker'))return;
       if(inlineHost&&!overlay.contains(document.activeElement)&&document.fullscreenElement!==overlay)return;
+      // On TV browsers the inline video may be visually active without having
+      // control focus. Keep its seek/volume/channel shortcuts off the library D-pad.
+      var tvRemote=/(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent||'');
+      var playerFocused=overlay.contains(document.activeElement)||document.fullscreenElement===overlay||document.webkitFullscreenElement===overlay;
+      if(tvRemote&&inlineHost&&!playerFocused)return;
       var tag = (e.target && e.target.tagName || '').toLowerCase();
       if (tag === 'select'||tag === 'textarea'||(e.target&&e.target.isContentEditable)||(tag === 'input' && e.target.type !== 'range')) return;
       var k = e.key;
