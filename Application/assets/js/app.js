@@ -5092,13 +5092,13 @@ try {
     options.forEach(function(row,index){var button=h('button',{type:'button',className:'tv-select-picker-option'+(row.index===select.selectedIndex?' selected':''),role:'option','aria-selected':String(row.index===select.selectedIndex),text:row.option.textContent.trim(),onFocus:function(){current=index;},onClick:function(){choose(index);}});buttons.push(button);list.appendChild(button);});
     function move(index){current=Math.max(0,Math.min(options.length-1,index));buttons[current].focus();list.scrollTop=Math.max(0,buttons[current].offsetTop-list.offsetTop-list.clientHeight/2);}
     overlay.appendChild(dialog);overlay.addEventListener('click',function(event){if(event.target===overlay)close();});
-    overlay.addEventListener('keydown',function(event){var key=event.key;if(key==='Escape'){event.preventDefault();event.stopPropagation();close();}else if(key==='ArrowDown'||key==='ArrowRight'){event.preventDefault();event.stopPropagation();move(current+1);}else if(key==='ArrowUp'||key==='ArrowLeft'){event.preventDefault();event.stopPropagation();move(current-1);}else if(key==='Home'){event.preventDefault();event.stopPropagation();move(0);}else if(key==='End'){event.preventDefault();event.stopPropagation();move(options.length-1);}else if(key==='PageDown'){event.preventDefault();event.stopPropagation();move(current+6);}else if(key==='PageUp'){event.preventDefault();event.stopPropagation();move(current-6);}else if(key==='Enter'||key===' '){event.preventDefault();event.stopPropagation();choose(current);}});
+    overlay.addEventListener('keydown',function(event){var key=event.key;if(key==='Escape'||key==='Back'||key==='BrowserBack'){event.preventDefault();event.stopPropagation();close();}else if(key==='ArrowDown'||key==='ArrowRight'){event.preventDefault();event.stopPropagation();move(current+1);}else if(key==='ArrowUp'||key==='ArrowLeft'){event.preventDefault();event.stopPropagation();move(current-1);}else if(key==='Home'){event.preventDefault();event.stopPropagation();move(0);}else if(key==='End'){event.preventDefault();event.stopPropagation();move(options.length-1);}else if(key==='PageDown'){event.preventDefault();event.stopPropagation();move(current+6);}else if(key==='PageUp'){event.preventDefault();event.stopPropagation();move(current-6);}else if(key==='Enter'||key===' '||key==='Select'||key==='Accept'){event.preventDefault();event.stopPropagation();choose(current);}});
     document.body.appendChild(overlay);move(current);
   }
   if(tvSelectPicker){
     document.addEventListener('pointerdown',function(event){var select=event.target&&event.target.closest&&event.target.closest('select');if(!select)return;event.preventDefault();select.focus();openTvSelectPicker(select);},true);
     document.addEventListener('click',function(event){var select=event.target&&event.target.closest&&event.target.closest('select');if(!select)return;event.preventDefault();openTvSelectPicker(select);},true);
-    document.addEventListener('keydown',function(event){var select=event.target&&event.target.closest&&event.target.closest('select');if(!select||['Enter',' ','ArrowDown'].indexOf(event.key)<0)return;event.preventDefault();event.stopPropagation();openTvSelectPicker(select);},true);
+    document.addEventListener('keydown',function(event){var select=event.target&&event.target.closest&&event.target.closest('select');if(!select||['Enter',' ','Select','Accept'].indexOf(event.key)<0)return;event.preventDefault();event.stopPropagation();openTvSelectPicker(select);},true);
   }
   document.addEventListener('load',function(event){
     var image=event.target,cover=image&&image.closest&&image.closest('.stalker-vod-cover');
@@ -5140,7 +5140,7 @@ try {
     }
     function accountChanged(){if(owner!==(state.user&&state.user.id))close(false);}
     function keys(e){
-      if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();close();}
+      if(e.key==='Escape'||e.key==='Back'||e.key==='BrowserBack'){e.preventDefault();e.stopImmediatePropagation();close();}
       if(e.key==='Tab'){
         var nodes=Array.from(drawer.querySelectorAll('button:not([disabled]),a[href],input,select:not([disabled]),[tabindex="0"]')).filter(function(el){return !el.hidden&&el.getClientRects().length;});
         var first=nodes[0],last=nodes[nodes.length-1];
@@ -17697,32 +17697,25 @@ function viewCollectionDetail(){
   // Some TV browsers expose the remote as arrow keys but do not implement
   // spatial navigation. Move focus geometrically between visible controls.
   if(tvSelectPicker){
-    var remoteSelector='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
-    function remoteSelectorForPage(){return remoteSelector.split(',').map(function(selector){return '#main '+selector;}).join(',');}
+    var remoteSelector='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary:not([tabindex="-1"]),[tabindex]:not([tabindex="-1"])';
+    function remoteSelectorForPage(){var selectors=remoteSelector.split(',');return selectors.map(function(selector){return '#app .topnav '+selector;}).concat(selectors.map(function(selector){return '#app .subnav '+selector;}),selectors.map(function(selector){return '#main '+selector;})).join(',');}
     function remoteSelectorForInlinePlayer(player){return remoteSelectorForPage()+',#player-overlay.player-inline .player-bar button:not([disabled]),#player-overlay.player-inline .player-bar input[type="range"]:not([disabled])';}
-    function remoteEditable(node){var tag=(node&&node.tagName||'').toLowerCase();return (tag==='input'&&String(node.type||'').toLowerCase()!=='range')||tag==='textarea'||tag==='select'||!!(node&&node.isContentEditable);}
+    function remoteTextEntry(node){var tag=(node&&node.tagName||'').toLowerCase(),type=String(node&&node.type||'text').toLowerCase();return tag==='textarea'||!!(node&&node.isContentEditable)||(tag==='input'&&['text','search','email','url','tel','password','number','date','time','datetime-local','month','week'].indexOf(type)>=0);}
+    function remoteKeepsArrow(node,direction){return (remoteTextEntry(node)||(node&&node.matches&&node.matches('input[type="range"]')))&&(direction==='left'||direction==='right');}
+    function remoteModal(){var dialogs=document.querySelectorAll('[role="dialog"][aria-modal="true"]');for(var i=dialogs.length-1;i>=0;i--)if(remoteVisible(dialogs[i]))return dialogs[i];return null;}
     function remoteVisible(node){
-      if(!node||node.disabled||node.getAttribute('aria-hidden')==='true')return false;
+      if(!node||node.disabled||(node.closest&&node.closest('[hidden],[inert],[aria-hidden="true"]')))return false;
       var rect=node.getBoundingClientRect();if(rect.width<2||rect.height<2)return false;
-      var style=window.getComputedStyle(node);return style.display!=='none'&&style.visibility!=='hidden'&&style.visibility!=='collapse'&&Number(style.opacity)!==0;
+      for(var ancestor=node;ancestor&&ancestor!==document.documentElement;ancestor=ancestor.parentElement){var style=window.getComputedStyle(ancestor);if(style.display==='none'||style.visibility==='hidden'||style.visibility==='collapse'||Number(style.opacity)===0)return false;}
+      return true;
     }
     function remoteMove(direction){
       var current=document.activeElement;
       var player=document.getElementById('player-overlay'),fullscreen=document.fullscreenElement||document.webkitFullscreenElement;
-      if(remoteEditable(current)){
-        // Text fields keep native cursor movement; Up/Down still escape them
-        // into the surrounding TV page so the comment/review form can't trap focus.
-        if((current.tagName||'').toLowerCase()==='textarea'&&(direction==='up'||direction==='down')){
-          var parent=current.closest('#main');
-          if(parent){var formNodes=parent.querySelectorAll(remoteSelector),nearest=null,nearestScore=Infinity,fieldRect=current.getBoundingClientRect();
-            for(var fi=0;fi<formNodes.length;fi++){var formNode=formNodes[fi];if(formNode===current||!remoteVisible(formNode))continue;var fr=formNode.getBoundingClientRect(),fy=fr.top+fr.height/2-(fieldRect.top+fieldRect.height/2),fx=Math.abs(fr.left+fr.width/2-(fieldRect.left+fieldRect.width/2));if((direction==='up'&&fy< -2)||(direction==='down'&&fy>2)){var fs=Math.abs(fy)+fx*1.65;if(fs<nearestScore){nearest=formNode;nearestScore=fs;}}}
-            if(nearest){nearest.focus();nearest.scrollIntoView({block:'nearest',inline:'nearest'});return true;}
-          }
-        }
-        return false;
-      }
+      if(remoteKeepsArrow(current,direction))return false;
+      var modal=remoteModal();
       var pageOnly=!!miniVideo||!!(tvSelectPicker&&player&&player.classList.contains('player-inline')&&!fullscreen);
-      var nodes=document.querySelectorAll(pageOnly?(player&&player.classList.contains('player-inline')&&!fullscreen?remoteSelectorForInlinePlayer(player):remoteSelectorForPage()):remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
+      var nodes=modal?modal.querySelectorAll(remoteSelector):document.querySelectorAll(pageOnly?(player&&player.classList.contains('player-inline')&&!fullscreen?remoteSelectorForInlinePlayer(player):remoteSelectorForPage()):remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
       if(!origin){for(var f=0;f<nodes.length;f++){if(remoteVisible(nodes[f])){nodes[f].focus();nodes[f].scrollIntoView({block:'nearest',inline:'nearest'});return true;}}return false;}
       var ox=origin.left+origin.width/2,oy=origin.top+origin.height/2,best=null,bestScore=Infinity;
       for(var i=0;i<nodes.length;i++){
@@ -17735,13 +17728,15 @@ function viewCollectionDetail(){
         if(score<bestScore){best=node;bestScore=score;}
       }
       if(!best&&(direction==='up'||direction==='down')){
-        // At a page edge, keep the remote moving to a reachable control.
-        if(direction==='up'){
+        // At a vertical edge, wrap to a reachable control instead of leaving
+        // focus stranded in a textarea, select, or the final item in a list.
+        if(direction==='up'&&!modal){
           var headerNodes=document.querySelectorAll('#app .topnav [tabindex="0"],#app .topnav button:not([disabled]),#app .topnav a[href]');
-          for(var hi=0;hi<headerNodes.length;hi++)if(remoteVisible(headerNodes[hi])){best=headerNodes[hi];break;}
+          for(var hi=0;hi<headerNodes.length;hi++)if(headerNodes[hi]!==current&&remoteVisible(headerNodes[hi])){best=headerNodes[hi];break;}
         }else{
-          for(var bi=nodes.length-1;bi>=0;bi--)if(remoteVisible(nodes[bi])){best=nodes[bi];break;}
+          for(var bi=nodes.length-1;bi>=0;bi--)if(nodes[bi]!==current&&remoteVisible(nodes[bi])){best=nodes[bi];break;}
         }
+        if(!best)for(var wrap=direction==='up'?nodes.length-1:0;direction==='up'?wrap>=0:wrap<nodes.length;direction==='up'?wrap--:wrap++)if(nodes[wrap]!==current&&remoteVisible(nodes[wrap])){best=nodes[wrap];break;}
       }
       if(!best)return false;
       best.focus();best.scrollIntoView({block:'nearest',inline:'nearest'});return true;
@@ -17752,7 +17747,9 @@ function viewCollectionDetail(){
       // Fullscreen playback owns its controls; inline TV playback leaves arrows to the page.
       var fullscreen=document.fullscreenElement||document.webkitFullscreenElement;
       var inlineTv=!!(tvSelectPicker&&player&&player.classList.contains('player-inline')&&!fullscreen);
-      if(!direction||(remoteEditable(event.target)&&!((event.target.tagName||'').toLowerCase()==='textarea'&&(direction==='up'||direction==='down')))||(player&&!player.classList.contains('player-mini')&&!inlineTv))return;
+      // The select picker owns its D-pad until OK or Back closes it.
+      if(document.querySelector('.tv-select-picker'))return;
+      if(!direction||remoteKeepsArrow(event.target,direction)||(player&&!player.classList.contains('player-mini')&&!inlineTv))return;
       if(miniVideo&&event.target&&miniVideo.shell.contains(event.target))return;
       // After docking, some LG builds leave focus on the mini-player media surface.
       // Recover to a page control rather than trapping D-pad input in the player.
@@ -17770,6 +17767,24 @@ function viewCollectionDetail(){
         if(origin)for(var firstIndex=0;firstIndex<pageNodes.length;firstIndex++)if(remoteVisible(pageNodes[firstIndex])){pageNodes[firstIndex].focus();pageNodes[firstIndex].scrollIntoView({block:'nearest',inline:'nearest'});event.preventDefault();event.stopPropagation();return;}
       }
       if(remoteMove(direction)){event.preventDefault();event.stopPropagation();}
+    },true);
+    document.addEventListener('keydown',function(event){
+      if(['Escape','Back','BrowserBack'].indexOf(event.key)<0||!remoteTextEntry(event.target))return;
+      // A controller's Back button exits text entry instead of leaving the page.
+      event.preventDefault();event.stopPropagation();
+      if(!remoteMove('up'))event.target.blur();
+    },true);
+    document.addEventListener('keydown',function(event){
+      if(['Select','Accept'].indexOf(event.key)<0||document.querySelector('.tv-select-picker'))return;
+      var target=event.target&&event.target.closest&&event.target.closest('button,a[href],summary,[role="button"],input[type="checkbox"],input[type="radio"],select');
+      if(!target)return;
+      event.preventDefault();event.stopPropagation();target.click();
+    },true);
+    document.addEventListener('keydown',function(event){
+      if(['Back','BrowserBack'].indexOf(event.key)<0||remoteTextEntry(event.target)||document.querySelector('.tv-select-picker'))return;
+      var modal=remoteModal();if(!modal)return;
+      event.preventDefault();event.stopPropagation();
+      modal.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
     },true);
     document.addEventListener('keydown',function(event){
       if(!miniVideo||event.key!=='Escape'||!miniVideo.shell.contains(event.target))return;
