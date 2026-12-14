@@ -17716,6 +17716,9 @@ function viewCollectionDetail(){
       var modal=remoteModal();
       var pageOnly=!!miniVideo||!!(tvSelectPicker&&player&&player.classList.contains('player-inline')&&!fullscreen);
       var nodes=modal?modal.querySelectorAll(remoteSelector):document.querySelectorAll(pageOnly?(player&&player.classList.contains('player-inline')&&!fullscreen?remoteSelectorForInlinePlayer(player):remoteSelectorForPage()):remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
+      if(direction==='down'&&current&&current.tagName==='SUMMARY'&&current.parentElement&&current.parentElement.tagName==='DETAILS'&&!current.parentElement.open){
+        for(var si=0;si<nodes.length;si++)if(nodes[si]===current){for(si++;si<nodes.length;si++)if(remoteVisible(nodes[si])){nodes[si].focus();nodes[si].scrollIntoView({block:'nearest',inline:'nearest'});return true;}break;}
+      }
       if(!origin){for(var f=0;f<nodes.length;f++){if(remoteVisible(nodes[f])){nodes[f].focus();nodes[f].scrollIntoView({block:'nearest',inline:'nearest'});return true;}}return false;}
       var best=null,bestScore=Infinity;
       for(var i=0;i<nodes.length;i++){
