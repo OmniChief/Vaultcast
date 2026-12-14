@@ -17698,7 +17698,7 @@ function viewCollectionDetail(){
   // spatial navigation. Move focus geometrically between visible controls.
   if(tvSelectPicker){
     var remoteSelector='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary:not([tabindex="-1"]),[tabindex]:not([tabindex="-1"])';
-    function remoteSelectorForPage(){var selectors=remoteSelector.split(',');return selectors.map(function(selector){return '#app .topnav '+selector;}).concat(selectors.map(function(selector){return '#app .subnav '+selector;}),selectors.map(function(selector){return '#main '+selector;}),selectors.map(function(selector){return '#main .live-view '+selector;})).join(',');}
+    function remoteSelectorForPage(){var selectors=remoteSelector.split(',');return selectors.map(function(selector){return '#app .topnav '+selector;}).concat(selectors.map(function(selector){return '#app .subnav '+selector;}),selectors.map(function(selector){return '#main '+selector;})).join(',');}
     function remoteSelectorForInlinePlayer(player){return remoteSelectorForPage()+',#player-overlay.player-inline .player-bar button:not([disabled]),#player-overlay.player-inline .player-bar input[type="range"]:not([disabled])';}
     function remoteTextEntry(node){var tag=(node&&node.tagName||'').toLowerCase(),type=String(node&&node.type||'text').toLowerCase();return tag==='textarea'||!!(node&&node.isContentEditable)||(tag==='input'&&['text','search','email','url','tel','password','number','date','time','datetime-local','month','week'].indexOf(type)>=0);}
     function remoteKeepsArrow(node,direction){return (remoteTextEntry(node)||(node&&node.matches&&node.matches('input[type="range"]')))&&(direction==='left'||direction==='right');}
@@ -17717,13 +17717,15 @@ function viewCollectionDetail(){
       var pageOnly=!!miniVideo||!!(tvSelectPicker&&player&&player.classList.contains('player-inline')&&!fullscreen);
       var nodes=modal?modal.querySelectorAll(remoteSelector):document.querySelectorAll(pageOnly?(player&&player.classList.contains('player-inline')&&!fullscreen?remoteSelectorForInlinePlayer(player):remoteSelectorForPage()):remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
       if(!origin){for(var f=0;f<nodes.length;f++){if(remoteVisible(nodes[f])){nodes[f].focus();nodes[f].scrollIntoView({block:'nearest',inline:'nearest'});return true;}}return false;}
-      var ox=origin.left+origin.width/2,oy=origin.top+origin.height/2,best=null,bestScore=Infinity;
+      var best=null,bestScore=Infinity;
       for(var i=0;i<nodes.length;i++){
         var node=nodes[i];if(node===current||!remoteVisible(node))continue;
-        var rect=node.getBoundingClientRect(),dx=rect.left+rect.width/2-ox,dy=rect.top+rect.height/2-oy;
-        var primary=direction==='left'?-dx:direction==='right'?dx:direction==='up'?-dy:dy;
+        var rect=node.getBoundingClientRect(),primary,secondary;
+        if(direction==='down'){primary=rect.top-origin.bottom;secondary=Math.max(0,origin.left-rect.right,rect.left-origin.right);}
+        else if(direction==='up'){primary=origin.top-rect.bottom;secondary=Math.max(0,origin.left-rect.right,rect.left-origin.right);}
+        else if(direction==='right'){primary=rect.left-origin.right;secondary=Math.max(0,origin.top-rect.bottom,rect.top-origin.bottom);}
+        else{primary=origin.left-rect.right;secondary=Math.max(0,origin.top-rect.bottom,rect.top-origin.bottom);}
         if(primary<2)continue;
-        var secondary=direction==='left'||direction==='right'?Math.abs(dy):Math.abs(dx);
         var score=primary+secondary*1.65;
         if(score<bestScore){best=node;bestScore=score;}
       }
