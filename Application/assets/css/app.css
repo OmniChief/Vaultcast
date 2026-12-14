@@ -1131,6 +1131,9 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .stalker-category-chips > * { flex-shrink:0; }
 .stalker-vod-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:18px; align-items:start; }
 .stalker-vod-card { overflow:hidden; border:1px solid rgba(255,255,255,.1); border-radius:var(--radius-lg); background:rgba(255,255,255,.025); }
+.stalker-vod-card-button { display:block; width:100%; padding:0; color:inherit; font:inherit; text-align:left; cursor:pointer; appearance:none; }
+.stalker-vod-card-button:disabled { opacity:.58; cursor:default; }
+.stalker-vod-card-button .stalker-vod-title { display:block; margin:0 0 6px; font-size:1rem; font-weight:700; line-height:1.35; overflow-wrap:anywhere; }
 .stalker-vod-cover { position:relative; display:block; box-sizing:content-box; width:100%; height:0; aspect-ratio:auto; padding:0 0 150%; overflow:hidden; border:0; cursor:pointer; background:linear-gradient(145deg,#26354b,#141b28); color:#fff; }
 .stalker-vod-cover.stalker-vod-landscape { padding-bottom:56.25%; }
 .stalker-vod-cover img { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; }

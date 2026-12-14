@@ -1386,7 +1386,7 @@ window.VaultcastStalkerVod=function(host,options){
     });
     var selected=sources[0],label=item.local?'In local Vaultcast library':item.verificationPending?'Provider availability is being verified':item.available?'Available from providers':'No longer available from providers';
     function open(){if(!selected)return;options.open(selected.feed,Object.assign({},item,selected,{sources:sources,poster:selected.poster||item.poster}),poster);}
-    var poster=h('button',{className:'stalker-vod-cover',type:'button','aria-label':(selected?'Open ':'Unavailable: ')+item.name,disabled:!selected,onClick:open},[h('span',{className:'stalker-vod-placeholder',text:item.name})]);
+    var poster=h('span',{className:'stalker-vod-cover','aria-hidden':'true'},[h('span',{className:'stalker-vod-placeholder',text:item.name})]);
     var urls=new Set();
     [item].concat(sources).forEach(function(copy){
       var candidates=[copy.poster].concat((copy.posterCandidates||[]).map(function(candidate){return candidate.url;}));
@@ -1399,13 +1399,11 @@ window.VaultcastStalkerVod=function(host,options){
       image.src=artwork.shift();
       poster.appendChild(image);
     }
-    var dot=h('span',{className:'stalker-library-dot '+(item.local?'local':item.verificationPending?'pending':item.available?'available':'unavailable'),title:label,role:'img','aria-label':label});
-    var choices=h('select',{'aria-label':'Connection for '+item.name,onChange:function(e){selected=sources[Number(e.target.value)];}},sources.map(function(source,i){return h('option',{value:String(i),text:source.connection+(source.quality?' · '+source.quality:'')+' · '+((source.languages||[]).join(', ')||'Audio language unknown')});}));
-    var details=h('details',{className:'stalker-library-details'},[h('summary',{text:sources.length>1?sources.length+' source options':'Details'}),h('p',{text:item.description||'No description supplied by providers.'}),h('p',{className:'muted',text:'Audio: '+((item.languages||[]).join(', ')||'Unknown')+' · Audience: '+((item.audienceLanguages||[]).join(', ')||'Unknown')})]);
-    if(sources.length)details.append(choices,h('button',{type:'button',className:'btn',text:kind==='series'||!selected.playable?'Browse titles':'Open video',onClick:open}));
-    else details.appendChild(h('p',{text:item.verificationPending?'Provider availability is being verified. The previous catalogue is retained; no removal countdown has started.':item.unavailableSince?'All provider sources were confirmed unavailable. This entry is retained for 15 days from confirmed loss.':'Availability has not yet been verified. This entry is retained without a removal countdown.'}));
-    if(item.local)details.appendChild(h('p',{text:'Also available in your local Vaultcast library.'}));
-    return h('article',{className:'stalker-vod-card'},[h('div',{className:'stalker-vod-poster-frame'},[poster,dot]),h('div',{className:'stalker-vod-copy'},[h('button',{className:'stalker-vod-title',text:item.name,disabled:!selected,onClick:open}),h('small',{className:'muted',text:[item.year,(item.genres||[]).join(', ')].filter(Boolean).join(' · ')}),details])]);
+    var dot=h('span',{className:'stalker-library-dot '+(item.local?'local':item.verificationPending?'pending':item.available?'available':'unavailable'),title:label,'aria-hidden':'true'});
+    return h('button',{className:'stalker-vod-card stalker-vod-card-button',type:'button','aria-label':(selected?(kind==='series'||!selected.playable?'Browse ':'Play '):'Unavailable: ')+item.name,disabled:!selected,onClick:open},[
+      h('span',{className:'stalker-vod-poster-frame'},[poster,dot]),
+      h('span',{className:'stalker-vod-copy'},[h('span',{className:'stalker-vod-title',text:item.name}),h('small',{className:'muted',text:[item.year,(item.genres||[]).join(', ')].filter(Boolean).join(' · ')})])
+    ]);
   }
   function load(scroll,refresh){
     clearTimeout(timer);var token=++generation;loading=true;status.textContent='Loading catalogue…';grid.setAttribute('aria-busy','true');next.disabled=true;previous.disabled=true;
