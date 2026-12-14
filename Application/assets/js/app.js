@@ -2378,7 +2378,25 @@ function confirmDialog(message, opts){
     if(embedded.length){active.tools=active.tools||detailPlayerTools(host);embedded.forEach(function(node){active.tools.appendChild(node);});}
     if(active.tools)host.insertAdjacentElement('afterend',active.tools);
     active.cleanup();active.shell.remove();miniVideo=null;document.body.classList.remove('video-mini-playing');
-    resumeMovedVideo(active.media,playing);return true;
+    resumeMovedVideo(active.media,playing);
+    restoreTvPageFocus(host);
+    return true;
+  }
+  function restoreTvPageFocus(preferredHost){
+    if(!tvSelectPicker)return;
+    var candidates=[];
+    if(preferredHost&&preferredHost.isConnected)candidates.push(preferredHost);
+    var main=document.getElementById('main');if(main)candidates.push(main);
+    for(var i=0;i<candidates.length;i++){
+      var scope=candidates[i],nodes=scope.querySelectorAll(remoteSelector);
+      for(var n=0;n<nodes.length;n++){
+        if(!remoteVisible(nodes[n]))continue;
+        nodes[n].focus();
+        try{nodes[n].scrollIntoView({block:'nearest',inline:'nearest'});}catch(ignore){}
+        return true;
+      }
+    }
+    return false;
   }
   function minimizeVideo(force){
     var overlay=document.getElementById('player-overlay'),media=overlay&&overlay.querySelector('video');
@@ -2399,10 +2417,12 @@ function confirmDialog(message, opts){
     overlay.classList.remove('player-inline','bar-idle');overlay.classList.add('player-mini');moveVideoContainer(shell,overlay);
     if(tools)shell.appendChild(tools);
     miniVideo={shell:shell,overlay:overlay,media:media,tools:tools,owner:state.user&&state.user.id,cleanup:function(){media.removeEventListener('play',updateMiniControls);media.removeEventListener('pause',updateMiniControls);}};
-    document.body.classList.add('video-mini-playing');resumeMovedVideo(media,playing);return true;
+    document.body.classList.add('video-mini-playing');resumeMovedVideo(media,playing);
+    if(tvSelectPicker){var passive=overlay.querySelector('video');if(passive&&passive.blur)passive.blur();restoreTvPageFocus();}
+    return true;
   }
   function leavePlayerForNavigation(){
-    if(miniVideo){if((state.user&&state.user.prefs||{}).mini_player===false||miniVideo.owner!==(state.user&&state.user.id))closePlayer();return;}
+    if(miniVideo){if((state.user&&state.user.prefs||{}).mini_player===false||miniVideo.owner!==(state.user&&state.user.id))closePlayer();else restoreTvPageFocus();return;}
     if(!minimizeVideo())closePlayer({preserveLobby:!!state._openingLobby});
   }
   function closePlayer(opts){
@@ -17657,6 +17677,7 @@ function viewCollectionDetail(){
   // spatial navigation. Move focus geometrically between visible controls.
   if(tvSelectPicker){
     var remoteSelector='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+    function remoteSelectorForPage(){return remoteSelector.split(',').map(function(selector){return '#main '+selector;}).join(',');}
     function remoteEditable(node){var tag=(node&&node.tagName||'').toLowerCase();return tag==='input'||tag==='textarea'||tag==='select'||!!(node&&node.isContentEditable);}
     function remoteVisible(node){
       if(!node||node.disabled||node.getAttribute('aria-hidden')==='true')return false;
@@ -17666,7 +17687,7 @@ function viewCollectionDetail(){
     function remoteMove(direction){
       var current=document.activeElement;
       if(remoteEditable(current))return false;
-      var nodes=document.querySelectorAll(remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
+      var nodes=document.querySelectorAll(miniVideo?remoteSelectorForPage():remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
       if(!origin){for(var f=0;f<nodes.length;f++){if(remoteVisible(nodes[f])){nodes[f].focus();nodes[f].scrollIntoView({block:'nearest',inline:'nearest'});return true;}}return false;}
       var ox=origin.left+origin.width/2,oy=origin.top+origin.height/2,best=null,bestScore=Infinity;
       for(var i=0;i<nodes.length;i++){
@@ -17687,7 +17708,29 @@ function viewCollectionDetail(){
       // Leave the active full player in charge of playback keys, but keep page
       // navigation available while playback is docked in the mini player.
       if(!direction||remoteEditable(event.target)||(player&&!player.classList.contains('player-mini')))return;
+      if(miniVideo&&event.target&&miniVideo.shell.contains(event.target))return;
+      // After docking, some LG builds leave focus on the mini-player media surface.
+      // Recover to a page control rather than trapping D-pad input in the player.
+      var main=document.getElementById('main');
+      if(player&&player.classList.contains('player-mini')&&main&&!main.contains(document.activeElement)){
+        var pageNodes=document.querySelectorAll(remoteSelectorForPage()),origin=null;
+        for(var pageIndex=0;pageIndex<pageNodes.length;pageIndex++)if(remoteVisible(pageNodes[pageIndex])){
+          var pageNode=pageNodes[pageIndex],rect=pageNode.getBoundingClientRect();
+          if(!origin){origin=rect;continue;}
+          var dx=rect.left+rect.width/2-(origin.left+origin.width/2),dy=rect.top+rect.height/2-(origin.top+origin.height/2);
+          if((direction==='left'&&dx< -2)||(direction==='right'&&dx>2)||(direction==='up'&&dy< -2)||(direction==='down'&&dy>2)){
+            pageNode.focus();pageNode.scrollIntoView({block:'nearest',inline:'nearest'});event.preventDefault();event.stopPropagation();return;
+          }
+        }
+        if(origin)for(var firstIndex=0;firstIndex<pageNodes.length;firstIndex++)if(remoteVisible(pageNodes[firstIndex])){pageNodes[firstIndex].focus();pageNodes[firstIndex].scrollIntoView({block:'nearest',inline:'nearest'});event.preventDefault();event.stopPropagation();return;}
+      }
       if(remoteMove(direction)){event.preventDefault();event.stopPropagation();}
+    },true);
+    document.addEventListener('keydown',function(event){
+      if(!miniVideo||event.key!=='Escape'||!miniVideo.shell.contains(event.target))return;
+      event.preventDefault();event.stopImmediatePropagation();
+      var control=miniVideo.shell.querySelector('.video-mini-return,.video-mini-close');
+      if(control)control.focus();
     },true);
     document.addEventListener('focusin',function(event){if(remoteVisible(event.target))event.target.classList.add('tv-remote-focused');});
     document.addEventListener('focusout',function(event){if(event.target&&event.target.classList)event.target.classList.remove('tv-remote-focused');});
