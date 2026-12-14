@@ -240,6 +240,8 @@
     function onPlayerKey(e){
       if (!overlay.isConnected) { document.removeEventListener('keydown', onPlayerKey); return; }
       if (!unifiedBar || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Docked playback is passive; arrow keys and focus belong to the TV page.
+      if (overlay.classList.contains('player-mini')) return;
       var tag = (e.target && e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable)) return;
       if (document.querySelector('.confirm-overlay, .hub-modal-backdrop')) return;
@@ -261,7 +263,12 @@
     if (unifiedBar) document.addEventListener('keydown', onPlayerKey);
     /* Hide the bar while playing and idle, like native controls. */
     var idleTimer = null;
-    function wake(){ overlay.classList.remove('bar-idle'); clearTimeout(idleTimer); idleTimer = setTimeout(function(){ if (!media.paused && !dragging) overlay.classList.add('bar-idle'); }, 3000); }
+    function wake(){
+      clearTimeout(idleTimer);
+      if(overlay.classList.contains('player-mini')){overlay.classList.remove('bar-idle');return;}
+      overlay.classList.remove('bar-idle');
+      idleTimer = setTimeout(function(){ if (!media.paused && !dragging && !overlay.classList.contains('player-mini')) overlay.classList.add('bar-idle'); }, 3000);
+    }
     ['mousemove','touchstart','keydown','focusin'].forEach(function(ev){ overlay.addEventListener(ev, wake, { passive:true }); });
     media.addEventListener('pause', wake);
     if (unifiedBar) { media.controls = false; remuxBar.style.display = 'flex'; overlay.classList.add('has-player-bar'); paintVolume(); }
@@ -2365,7 +2372,7 @@ function confirmDialog(message, opts){
     var active=miniVideo;
     if(!active||!host||active.overlay._miniKey!==key||active.owner!==(state.user&&state.user.id))return false;
     var playing=!active.media.paused&&!active.media.ended;
-    active.overlay.classList.remove('player-mini');active.overlay.classList.add('player-inline');
+    active.overlay.classList.remove('player-mini','bar-idle');active.overlay.classList.add('player-inline');
     moveVideoContainer(host,active.overlay);
     var embedded=Array.from(active.overlay.children).filter(function(node){return node.classList.contains('player-tracks')||node.classList.contains('player-auto-next')||node.classList.contains('player-segment-controls')||node.hasAttribute('data-player-tool');});
     if(embedded.length){active.tools=active.tools||detailPlayerTools(host);embedded.forEach(function(node){active.tools.appendChild(node);});}
@@ -2389,7 +2396,7 @@ function confirmDialog(message, opts){
     heading.appendChild(toggle);
     heading.appendChild(h('button',{type:'button',className:'video-mini-close',text:'×','aria-label':'Stop and close video',onClick:function(){closePlayer();}}));
     shell.appendChild(heading);document.body.appendChild(shell);
-    overlay.classList.remove('player-inline');overlay.classList.add('player-mini');moveVideoContainer(shell,overlay);
+    overlay.classList.remove('player-inline','bar-idle');overlay.classList.add('player-mini');moveVideoContainer(shell,overlay);
     if(tools)shell.appendChild(tools);
     miniVideo={shell:shell,overlay:overlay,media:media,tools:tools,owner:state.user&&state.user.id,cleanup:function(){media.removeEventListener('play',updateMiniControls);media.removeEventListener('pause',updateMiniControls);}};
     document.body.classList.add('video-mini-playing');resumeMovedVideo(media,playing);return true;
@@ -2453,7 +2460,7 @@ function confirmDialog(message, opts){
     }
     if (!st) {
       _navSilent=true;
-      applyRoute().then(function(){render();replaceNav();}).catch(function(){state.view='home';state.hubTab='overview';state.cinemaId=null;render();}).then(function(){_navSilent=false;focusPersistentPlayerAfterRemoteBack();});
+      applyRoute().then(function(){render();replaceNav();}).catch(function(){state.view='home';state.hubTab='overview';state.cinemaId=null;render();}).then(function(){_navSilent=false;});
       return;
     }
     _navSilent = true;
@@ -2478,19 +2485,6 @@ function confirmDialog(message, opts){
     if (st.searchQuery != null) state.searchQuery = st.searchQuery;
     render();
     _navSilent = false;
-    focusPersistentPlayerAfterRemoteBack();
-  }
-  function focusPersistentPlayerAfterRemoteBack(){
-    if(!tvSelectPicker)return;
-    setTimeout(function(){
-      var shell=miniVideo&&miniVideo.shell&&miniVideo.shell.isConnected?miniVideo.shell:null;
-      if(!shell&&radioState&&radioState.bar&&radioState.bar.isConnected)shell=radioState.bar;
-      if(!shell)return;
-      var active=document.activeElement;
-      if(active&&active!==document.body&&active!==document.documentElement&&document.documentElement.contains(active))return;
-      var control=shell.querySelector('.video-mini-return,.radio-bar-station,button');
-      if(control){control.focus();control.scrollIntoView({block:'nearest',inline:'nearest'});}
-    },0);
   }
   window.addEventListener('popstate', onAppPopState);
 

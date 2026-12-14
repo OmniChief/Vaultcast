@@ -866,13 +866,16 @@ body.radio-playing .video-mini-player{bottom:calc(var(--radio-bar-height,100px) 
 .video-mini-return{flex:1;min-width:0;text-align:left;font-size:.8rem!important;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .video-mini-close{width:32px;font-size:1.4rem!important;flex:none}
 .video-mini-heading button:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:5px}
-.video-mini-player .player-overlay.player-mini{position:relative;inset:auto;width:100%;height:auto;min-height:0;aspect-ratio:16/9;display:block;padding:0;margin:0;border-radius:0;background:#000;z-index:auto}
+.video-mini-player .player-overlay.player-mini{position:relative;inset:auto;width:100%;height:auto;min-height:0;display:block;padding:0;margin:0;border-radius:0;background:#000;z-index:auto;cursor:default!important}
+.video-mini-player .player-overlay.player-mini::before{content:"";display:block;width:100%;padding-top:56.25%;pointer-events:none}
 .video-mini-player .player-mini video{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:contain}
 .video-mini-player>.detail-player-tools{display:none}
-.video-mini-player .player-mini :is(.lp-chrome,.lp-guide,.lp-epg-full,.player-close,.share-btn,.player-tracks,.player-auto-next){display:none}
+.video-mini-player .player-mini :is(.lp-chrome,.lp-guide,.lp-epg-full,.player-close,.share-btn,.player-tracks,.player-auto-next,.player-bar){display:none!important}
 .video-mini-player .player-mini .detail-centre-play{width:48px;height:48px}
-.video-mini-player .player-mini:fullscreen{width:100vw;height:100vh;aspect-ratio:auto}
-.video-mini-player .player-mini:-webkit-full-screen{width:100vw;height:100vh;aspect-ratio:auto}
+.video-mini-player .player-mini:fullscreen{width:100vw;height:100vh}
+.video-mini-player .player-mini:fullscreen::before{display:none}
+.video-mini-player .player-mini:-webkit-full-screen{width:100vw;height:100vh}
+.video-mini-player .player-mini:-webkit-full-screen::before{display:none}
 @media(max-width:540px){.video-mini-player{right:12px;bottom:12px;width:min(300px,calc(100vw - 24px))}}
 
 .video-mini-toggle{flex:none;width:32px;color:var(--accent)!important}
