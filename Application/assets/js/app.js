@@ -250,11 +250,17 @@
       // The inline player is part of the page, but must not own TV arrows just
       // because video playback started or the pointer is resting over it. Remote
       // arrows navigate the library unless controls were deliberately focused.
-      var tvRemote=/(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent||'');
+      var tvRemote=/(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent||'')||!!window.PalmSystem;
       var inlineTvRemote=tvRemote&&overlay.classList.contains('player-inline')&&/^Arrow(?:Left|Right|Up|Down)$/.test(e.key)&&!(fs&&(fs===overlay||overlay.contains(fs)));
       // TV arrow keys move focus between the inline player's real controls and
       // the page. Let range inputs keep their native arrow-key adjustment.
-      if(inlineTvRemote&&!(e.target&&e.target.matches&&e.target.matches('.player-bar button,.player-bar input[type="range"]')))return;
+      if(inlineTvRemote){
+        // Focused controls own their native action; elsewhere every arrow
+        // belongs to the TV spatial-navigation handler, never the video.
+        if(e.target&&e.target.matches&&e.target.matches('.player-bar input[type="range"]'))return;
+        if(e.target&&e.target.matches&&e.target.matches('.player-bar button'))return;
+        return;
+      }
       var owns = (fs && (fs === overlay || overlay.contains(fs))) || overlay.contains(document.activeElement) || (!tvRemote&&overlay.matches(':hover')) || (!overlay.classList.contains('player-inline') && !overlay.closest('.video-mini-player'));
       if (!owns) return;
       var k = e.key, step = 0;
@@ -17723,7 +17729,7 @@ function viewCollectionDetail(){
     function remoteSelectorForPage(){var selectors=remoteSelector.split(',');return selectors.map(function(selector){return '#app .topnav '+selector;}).concat(selectors.map(function(selector){return '#app .subnav '+selector;}),selectors.map(function(selector){return '#main '+selector;})).join(',');}
     function remoteSelectorForInlinePlayer(player){return remoteSelectorForPage()+',#player-overlay.player-inline .player-bar button:not([disabled]),#player-overlay.player-inline .player-bar input[type="range"]:not([disabled])';}
     function remoteTextEntry(node){var tag=(node&&node.tagName||'').toLowerCase(),type=String(node&&node.type||'text').toLowerCase();return tag==='textarea'||!!(node&&node.isContentEditable)||(tag==='input'&&['text','search','email','url','tel','password','number','date','time','datetime-local','month','week'].indexOf(type)>=0);}
-    function remoteKeepsArrow(node,direction){return (remoteTextEntry(node)||(node&&node.matches&&node.matches('input[type="range"]')))&&(direction==='left'||direction==='right');}
+    function remoteKeepsArrow(node,direction){if(direction!=='left'&&direction!=='right')return false;if(remoteTextEntry(node))return true;return !!(node&&node.matches&&node.matches('#player-overlay.player-inline .player-bar input[type="range"][aria-label="Seek"]'));}
     function remoteModal(){var dialogs=document.querySelectorAll('[role="dialog"][aria-modal="true"]');for(var i=dialogs.length-1;i>=0;i--)if(remoteVisible(dialogs[i]))return dialogs[i];return null;}
     function remoteVisible(node){
       if(!node||node.disabled||(node.closest&&node.closest('[hidden],[inert],[aria-hidden="true"]')))return false;
@@ -17774,7 +17780,7 @@ function viewCollectionDetail(){
     document.addEventListener('keydown',function(event){
       var directions={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'},direction=directions[event.key];
       var player=document.getElementById('player-overlay');
-      // Fullscreen playback owns its controls; inline TV playback leaves arrows to the page.
+      // Inline TV playback keeps arrows in spatial navigation; only a focused seek slider consumes Left/Right.
       var fullscreen=document.fullscreenElement||document.webkitFullscreenElement;
       var inlineTv=!!(tvSelectPicker&&player&&player.classList.contains('player-inline')&&!fullscreen);
       // The select picker owns its D-pad until OK or Back closes it.
