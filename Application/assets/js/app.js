@@ -251,6 +251,7 @@
       // because video playback started or the pointer is resting over it. Remote
       // arrows navigate the library unless controls were deliberately focused.
       var tvRemote=/(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent||'');
+      if(tvRemote&&overlay.classList.contains('player-inline')&&/^Arrow(?:Left|Right|Up|Down)$/.test(e.key)&&!(fs&&(fs===overlay||overlay.contains(fs))))return;
       var owns = (fs && (fs === overlay || overlay.contains(fs))) || overlay.contains(document.activeElement) || (!tvRemote&&overlay.matches(':hover')) || (!overlay.classList.contains('player-inline') && !overlay.closest('.video-mini-player'));
       if (!owns) return;
       var k = e.key, step = 0;
@@ -2404,6 +2405,8 @@ function confirmDialog(message, opts){
   }
   function minimizeVideo(force){
     var overlay=document.getElementById('player-overlay'),media=overlay&&overlay.querySelector('video');
+    // Keep playback in the main player on TVs; a docked player steals remote focus.
+    if(tvSelectPicker)return false;
     if(!overlay||!overlay._miniKey||!media||!overlay.classList.contains('player-inline')||(!force&&(state.user&&state.user.prefs||{}).mini_player===false)||media.ended)return false;
     var host=overlay.closest('.detail-player'),tools=host&&host.nextElementSibling;
     if(!tools||!tools.classList.contains('detail-player-tools'))tools=null;
@@ -17696,11 +17699,13 @@ function viewCollectionDetail(){
     function remoteMove(direction){
       var current=document.activeElement;
       if(remoteEditable(current))return false;
-      var nodes=document.querySelectorAll(miniVideo?remoteSelectorForPage():remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
+      var player=document.getElementById('player-overlay'),fullscreen=document.fullscreenElement||document.webkitFullscreenElement;
+      var pageOnly=!!miniVideo||!!(tvSelectPicker&&player&&player.classList.contains('player-inline')&&!fullscreen);
+      var nodes=document.querySelectorAll(pageOnly?remoteSelectorForPage():remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
       if(!origin){for(var f=0;f<nodes.length;f++){if(remoteVisible(nodes[f])){nodes[f].focus();nodes[f].scrollIntoView({block:'nearest',inline:'nearest'});return true;}}return false;}
       var ox=origin.left+origin.width/2,oy=origin.top+origin.height/2,best=null,bestScore=Infinity;
       for(var i=0;i<nodes.length;i++){
-        var node=nodes[i];if(node===current||!remoteVisible(node))continue;
+        var node=nodes[i];if(node===current||(pageOnly&&player&&player.contains(node))||!remoteVisible(node))continue;
         var rect=node.getBoundingClientRect(),dx=rect.left+rect.width/2-ox,dy=rect.top+rect.height/2-oy;
         var primary=direction==='left'?-dx:direction==='right'?dx:direction==='up'?-dy:dy;
         if(primary<2)continue;
@@ -17714,9 +17719,10 @@ function viewCollectionDetail(){
     document.addEventListener('keydown',function(event){
       var directions={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'},direction=directions[event.key];
       var player=document.getElementById('player-overlay');
-      // Leave the active full player in charge of playback keys, but keep page
-      // navigation available while playback is docked in the mini player.
-      if(!direction||remoteEditable(event.target)||(player&&!player.classList.contains('player-mini')))return;
+      // Fullscreen playback owns its controls; inline TV playback leaves arrows to the page.
+      var fullscreen=document.fullscreenElement||document.webkitFullscreenElement;
+      var inlineTv=!!(tvSelectPicker&&player&&player.classList.contains('player-inline')&&!fullscreen);
+      if(!direction||remoteEditable(event.target)||(player&&!player.classList.contains('player-mini')&&!inlineTv))return;
       if(miniVideo&&event.target&&miniVideo.shell.contains(event.target))return;
       // After docking, some LG builds leave focus on the mini-player media surface.
       // Recover to a page control rather than trapping D-pad input in the player.
