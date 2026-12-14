@@ -6387,12 +6387,33 @@ try {
   function startStalkerLibraryPlayer(host,source,item,context){
     closePlayer();stopRadio();
     var key='stalker-vod:'+context.id,alive=true,stream=null,xtream=String(source.url||'').indexOf('/live/xtream_stream?')!==-1,heartbeat=null,heartbeatBusy=false,transportFallback=false;
-    var video=h('video',{id:'player-media',controls:true,autoplay:true,playsinline:true,preload:'metadata'});
+    var video=h('video',{id:'player-media',autoplay:true,playsinline:true,preload:'metadata'});
     video.setAttribute('webkit-playsinline','true');
     var frame=h('div',{id:'player-overlay',className:'player-overlay player-simple player-inline stalker-library-player'},[video]);
     frame._miniKey=key;frame._miniTitle=item.name||'Provider video';
     frame._miniReturn=function(){if(context.onReturn)context.onReturn();};
     host.replaceChildren(frame);
+    // Native controls are not part of the app's TV spatial focus map. Provide
+    // explicit controls so the remote can pause, seek, adjust volume, and exit
+    // fullscreen without the video element taking D-pad focus.
+    var bar=h('div',{className:'player-remux-bar player-bar stalker-player-bar'},[
+      h('button',{className:'btn ghost sm',type:'button','aria-label':'Pause',text:'❚❚'}),
+      h('input',{type:'range',min:'0',max:'0',step:'1',value:'0','aria-label':'Seek',className:'player-bar-seek'}),
+      h('span',{className:'muted',text:'0:00 / –:––'}),
+      h('button',{className:'btn ghost sm',type:'button','aria-label':'Mute',text:'🔊'}),
+      h('input',{type:'range',min:'0',max:'1',step:'0.05',value:'1','aria-label':'Volume',className:'player-remux-volume'}),
+      h('button',{className:'btn ghost sm',type:'button','aria-label':'Full screen',text:'⛶'})
+    ]),playControl=bar.querySelector('button'),seekControl=bar.querySelector('[aria-label="Seek"]'),timeLabel=bar.querySelector('span'),muteControl=bar.querySelector('[aria-label="Mute"]'),volumeControl=bar.querySelector('[aria-label="Volume"]'),fullscreenControl=bar.querySelector('[aria-label="Full screen"]');
+    frame.appendChild(bar);frame.classList.add('has-player-bar');
+    playControl.onclick=function(){if(video.paused)play();else video.pause();};
+    muteControl.onclick=function(){video.muted=!video.muted;if(!video.muted&&video.volume===0)video.volume=1;};
+    volumeControl.oninput=function(){video.volume=Number(volumeControl.value)||0;video.muted=video.volume===0;};
+    fullscreenControl.onclick=function(){var fs=document.fullscreenElement||document.webkitFullscreenElement;if(fs){(document.exitFullscreen||document.webkitExitFullscreen).call(document);}else{var request=frame.requestFullscreen||frame.webkitRequestFullscreen;if(request)request.call(frame);}};
+    function paintStalkerControls(){var duration=Number(video.duration)||0,position=Number(video.currentTime)||0;seekControl.max=String(duration||1);if(document.activeElement!==seekControl)seekControl.value=String(position);timeLabel.textContent=(duration?fmtT(position):'0:00')+' / '+(duration?fmtT(duration):'–:––');playControl.textContent=video.paused?'▶':'❚❚';playControl.setAttribute('aria-label',video.paused?'Play':'Pause');muteControl.textContent=video.muted||video.volume===0?'🔇':'🔊';muteControl.setAttribute('aria-label',video.muted?'Unmute':'Mute');volumeControl.value=String(video.muted?0:video.volume);}
+    seekControl.oninput=function(){try{video.currentTime=Number(seekControl.value)||0;}catch(ignore){}};
+    ['timeupdate','durationchange','play','pause','volumechange','loadedmetadata'].forEach(function(event){video.addEventListener(event,paintStalkerControls);});
+    paintStalkerControls();
+    if(tvSelectPicker){playControl.focus({preventScroll:true});playControl.scrollIntoView({block:'nearest'});}
     var tools=detailPlayerTools(host),trackBar=h('div',{className:'player-tracks',role:'group','aria-label':'Audio and subtitles'}),audioLabel=h('label',{},[h('span',{text:'Audio'}),h('select',{'aria-label':'Audio track'})]),subtitleLabel=h('label',{},[h('span',{text:'Subtitles'}),h('select',{'aria-label':'Subtitles'},[h('option',{value:'-1',text:'Off'})])]),audioSelect=audioLabel.querySelector('select'),subtitleSelect=subtitleLabel.querySelector('select'),trackNote=h('span',{className:'player-track-note',role:'status'}),hasTracks=false,usingStreamAudio=false,usingStreamSubtitles=false;
     trackBar.append(audioLabel,subtitleLabel,trackNote);trackBar.hidden=true;tools.appendChild(trackBar);
     var autoNext=null;
