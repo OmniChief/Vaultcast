@@ -459,9 +459,13 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
       for (const { config, generation, ...job } of jobs) {
         const id = job.feed_id;
         const feed = activeFeeds.get(id);
+        // A removed feed has no useful status to show in the connections UI.
+        // Its offers remain in the shared catalogue and the worker's existing
+        // unavailable-item expiry continues to own their eventual cleanup.
+        if (!feed || job.status === 'removed') continue;
         const key = id + '/' + job.kind;
         seen.add(key);
-        const source = { ...job, name: feed?.name ?? 'Removed connection', scanned: Number(job.processed) };
+        const source = { ...job, name: feed.name, scanned: Number(job.processed) };
         if (feed && config !== keys.get(id)) source.status = 'scan_required';
         if (job.kind === 'series' && source.status === 'complete' && !['episodes_complete', 'titles_complete'].includes(job.last_hash)) source.status = 'scan_required';
         if (feed && expired(id)) source.status = 'expired';
