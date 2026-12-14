@@ -17698,7 +17698,7 @@ function viewCollectionDetail(){
   // spatial navigation. Move focus geometrically between visible controls.
   if(tvSelectPicker){
     var remoteSelector='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary:not([tabindex="-1"]),[tabindex]:not([tabindex="-1"])';
-    function remoteSelectorForPage(){var selectors=remoteSelector.split(',');return selectors.map(function(selector){return '#app .topnav '+selector;}).concat(selectors.map(function(selector){return '#app .subnav '+selector;}),selectors.map(function(selector){return '#main '+selector;})).join(',');}
+    function remoteSelectorForPage(){var selectors=remoteSelector.split(',');return selectors.map(function(selector){return '#app .topnav '+selector;}).concat(selectors.map(function(selector){return '#app .subnav '+selector;}),selectors.map(function(selector){return '#main '+selector;}),selectors.map(function(selector){return '#main .live-view '+selector;})).join(',');}
     function remoteSelectorForInlinePlayer(player){return remoteSelectorForPage()+',#player-overlay.player-inline .player-bar button:not([disabled]),#player-overlay.player-inline .player-bar input[type="range"]:not([disabled])';}
     function remoteTextEntry(node){var tag=(node&&node.tagName||'').toLowerCase(),type=String(node&&node.type||'text').toLowerCase();return tag==='textarea'||!!(node&&node.isContentEditable)||(tag==='input'&&['text','search','email','url','tel','password','number','date','time','datetime-local','month','week'].indexOf(type)>=0);}
     function remoteKeepsArrow(node,direction){return (remoteTextEntry(node)||(node&&node.matches&&node.matches('input[type="range"]')))&&(direction==='left'||direction==='right');}
