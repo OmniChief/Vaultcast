@@ -251,16 +251,9 @@
       // because video playback started or the pointer is resting over it. Remote
       // arrows navigate the library unless controls were deliberately focused.
       var tvRemote=/(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent||'')||!!window.PalmSystem;
-      var inlineTvRemote=tvRemote&&overlay.classList.contains('player-inline')&&/^Arrow(?:Left|Right|Up|Down)$/.test(e.key)&&!(fs&&(fs===overlay||overlay.contains(fs)));
-      // TV arrow keys move focus between the inline player's real controls and
-      // the page. Let range inputs keep their native arrow-key adjustment.
-      if(inlineTvRemote){
-        // Focused controls own their native action; elsewhere every arrow
-        // belongs to the TV spatial-navigation handler, never the video.
-        if(e.target&&e.target.matches&&e.target.matches('.player-bar input[type="range"]'))return;
-        if(e.target&&e.target.matches&&e.target.matches('.player-bar button'))return;
-        return;
-      }
+      // D-pad arrows are for spatial navigation on every TV player surface,
+      // including fullscreen. A focused range control receives its native keys.
+      if(tvRemote&&overlay.classList.contains('has-player-bar')&&/^Arrow(?:Left|Right|Up|Down)$/.test(e.key))return;
       var owns = (fs && (fs === overlay || overlay.contains(fs))) || overlay.contains(document.activeElement) || (!tvRemote&&overlay.matches(':hover')) || (!overlay.classList.contains('player-inline') && !overlay.closest('.video-mini-player'));
       if (!owns) return;
       var k = e.key, step = 0;
@@ -281,6 +274,8 @@
       clearTimeout(idleTimer);
       if(overlay.classList.contains('player-mini')){overlay.classList.remove('bar-idle');return;}
       overlay.classList.remove('bar-idle');
+      // The TV spatial navigator cannot reach controls after they fade out.
+      if(tvSelectPicker)return;
       idleTimer = setTimeout(function(){ if (!media.paused && !dragging && !overlay.classList.contains('player-mini')) overlay.classList.add('bar-idle'); }, 3000);
     }
     ['mousemove','touchstart','keydown','focusin'].forEach(function(ev){ overlay.addEventListener(ev, wake, { passive:true }); });
@@ -17727,8 +17722,10 @@ function viewCollectionDetail(){
     var remoteSelector='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary:not([tabindex="-1"]),[tabindex]:not([tabindex="-1"])';
     function remoteSelectorForPage(){var selectors=remoteSelector.split(',');return selectors.map(function(selector){return '#app .topnav '+selector;}).concat(selectors.map(function(selector){return '#app .subnav '+selector;}),selectors.map(function(selector){return '#main '+selector;})).join(',');}
     function remoteSelectorForInlinePlayer(player){return remoteSelectorForPage()+',#player-overlay.player-inline .player-bar button:not([disabled]),#player-overlay.player-inline .player-bar input[type="range"]:not([disabled])';}
+    function remoteSelectorForPlayer(){return '#player-overlay .player-close,#player-overlay .player-bar button:not([disabled]),#player-overlay .player-bar input[type="range"]:not([disabled])';}
+    function tvRemotePlayer(player){return !!(tvSelectPicker&&player&&player.classList.contains('has-player-bar')&&!player.classList.contains('player-mini'));}
     function remoteTextEntry(node){var tag=(node&&node.tagName||'').toLowerCase(),type=String(node&&node.type||'text').toLowerCase();return tag==='textarea'||!!(node&&node.isContentEditable)||(tag==='input'&&['text','search','email','url','tel','password','number','date','time','datetime-local','month','week'].indexOf(type)>=0);}
-    function remoteKeepsArrow(node,direction){if(direction!=='left'&&direction!=='right')return false;if(remoteTextEntry(node))return true;return !!(node&&node.matches&&node.matches('#player-overlay.player-inline .player-bar input[type="range"][aria-label="Seek"]'));}
+    function remoteKeepsArrow(node,direction){if(direction!=='left'&&direction!=='right')return false;if(remoteTextEntry(node))return true;return !!(node&&node.matches&&node.matches('#player-overlay .player-bar input[type="range"]'));}
     function remoteModal(){var dialogs=document.querySelectorAll('[role="dialog"][aria-modal="true"]');for(var i=dialogs.length-1;i>=0;i--)if(remoteVisible(dialogs[i]))return dialogs[i];return null;}
     function remoteVisible(node){
       if(!node||node.disabled||(node.closest&&node.closest('[hidden],[inert],[aria-hidden="true"]')))return false;
@@ -17741,8 +17738,10 @@ function viewCollectionDetail(){
       var player=document.getElementById('player-overlay'),fullscreen=document.fullscreenElement||document.webkitFullscreenElement;
       if(remoteKeepsArrow(current,direction))return false;
       var modal=remoteModal();
-      var pageOnly=!!miniVideo||!!(tvSelectPicker&&player&&player.classList.contains('player-inline')&&!fullscreen);
-      var nodes=modal?modal.querySelectorAll(remoteSelector):document.querySelectorAll(pageOnly?(player&&player.classList.contains('player-inline')&&!fullscreen?remoteSelectorForInlinePlayer(player):remoteSelectorForPage()):remoteSelector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
+      var tvPlayer=tvRemotePlayer(player),fullscreenPlayer=!!(fullscreen&&player&&(fullscreen===player||player.contains(fullscreen)));
+      var pageOnly=!!miniVideo||!!(tvPlayer&&player.classList.contains('player-inline')&&!fullscreenPlayer);
+      var selector=tvPlayer&&(fullscreenPlayer||!player.classList.contains('player-inline'))?remoteSelectorForPlayer():(pageOnly?(player&&player.classList.contains('player-inline')&&!fullscreenPlayer?remoteSelectorForInlinePlayer(player):remoteSelectorForPage()):remoteSelector);
+      var nodes=modal?modal.querySelectorAll(remoteSelector):document.querySelectorAll(selector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
       var closedFilter=current&&current.closest?current.closest('.stalker-filter-panel'):null;
       if(direction==='down'&&closedFilter&&!closedFilter.open){
         var firstMovie=closedFilter.parentElement&&closedFilter.parentElement.querySelector('.stalker-vod-grid .stalker-vod-card-button:not([disabled])');
@@ -17779,12 +17778,11 @@ function viewCollectionDetail(){
     document.addEventListener('keydown',function(event){
       var directions={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'},direction=directions[event.key];
       var player=document.getElementById('player-overlay');
-      // Inline TV playback keeps arrows in spatial navigation; only a focused seek slider consumes Left/Right.
-      var fullscreen=document.fullscreenElement||document.webkitFullscreenElement;
-      var inlineTv=!!(tvSelectPicker&&player&&player.classList.contains('player-inline')&&!fullscreen);
+      // TV playback keeps arrows in spatial navigation; focused sliders own Left/Right.
+      var tvPlayer=tvRemotePlayer(player);
       // The select picker owns its D-pad until OK or Back closes it.
       if(document.querySelector('.tv-select-picker'))return;
-      if(!direction||remoteKeepsArrow(event.target,direction)||(player&&!player.classList.contains('player-mini')&&!inlineTv))return;
+      if(!direction||remoteKeepsArrow(event.target,direction)||(player&&!player.classList.contains('player-mini')&&!tvPlayer))return;
       if(miniVideo&&event.target&&miniVideo.shell.contains(event.target))return;
       // After docking, some LG builds leave focus on the mini-player media surface.
       // Recover to a page control rather than trapping D-pad input in the player.
