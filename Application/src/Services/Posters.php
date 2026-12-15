@@ -1,12 +1,12 @@
 <?php
 declare(strict_types=1);
 /**
- * Poster resolution: local sidecar → server disk cache → remote (TVMaze / OMDb / Wikipedia / libretro).
+ * Poster resolution: local sidecar → server disk cache → remote (TMDB / TVMaze / Wikipedia / libretro).
  * Rate-limited remote fetches (~2 req/sec). Cache forever until deleted/rescan.
  * Lazy fill: callers pass $fetch=true on first detail view (?fetch=1).
  *
- * Movies: OMDb (when posters.omdb_api_key is set) → Wikipedia fallback.
- * TV/Anime: TVMaze (no key required).
+ * Movies and show metadata: TMDB (when configured) → Wikipedia fallback.
+ * TVMaze remains the episode guide and schedule source.
  */
 class Posters {
     private static $lastFetchAt = 0.0;
@@ -44,31 +44,57 @@ class Posters {
         $p = $s['posters'] ?? [];
         return $on = !(isset($p['enabled']) && !$p['enabled']);
     }
-    /** OMDb API key, for other services (age ratings). */
-    public static function omdbKey(): string { return self::omdbApiKey(); }
+    public static function tmdbKey(): string { return CollectionDiscovery::tmdbKey(); }
+    private static function tmdbGet(string $path, array $query = []): ?array {
+        $key=self::tmdbKey(); if($key==='') return null; $headers=[];
+        if(strlen($key)>60&&substr_count($key,'.')>=2) $headers[]='Authorization: Bearer '.$key; else $query['api_key']=$key;
+        $url='https://api.themoviedb.org/3'.$path.($query?'?'.http_build_query($query):'');
+        $cacheKey='posters-tmdb:'.hash('sha256',$url."\n".hash('sha256',$key));
+        $cached=\Vaultcast\Repository::cacheGet($cacheKey); if(is_array($cached))return $cached;
+        $data=self::remoteJson($url,$headers); if(is_array($data))\Vaultcast\Repository::cachePut($cacheKey,$data,21600);
+        return $data;
+    }
+    public static function tmdbMovieLookup(string $title, ?int $year = null): ?array {
+        $clean=trim((string)preg_replace('/\s+/u',' ',$title)); if($clean===''||self::tmdbKey()==='') return null;
+        $search=self::tmdbGet('/search/movie',['query'=>$clean,'include_adult'=>'false']+($year?['year'=>$year]:[]));
+        $hits=(array)($search['results']??[]); if(!$hits) return null; $best=null; $score=-1;
+        foreach($hits as $hit){ if(!is_array($hit)||!empty($hit['adult']))continue; $s=Matching::titleScore($clean,(string)($hit['title']??'')); $yr=(int)substr((string)($hit['release_date']??''),0,4); if($year&&$yr)$s+=max(-20,20-abs($year-$yr)*10); if($s>$score){$score=$s;$best=$hit;} }
+        if(!$best||$score<65)return null;
+        return self::tmdbGet('/movie/'.(int)$best['id'],['append_to_response'=>'credits'])??$best;
+    }
+    private static function wikipediaShowMetadata(string $showName): array {
+        $name=trim($showName); if($name==='')return [];
+        $cacheKey='posters-wikipedia-show:'.hash('sha256',mb_strtolower($name,'UTF-8'));
+        $cached=\Vaultcast\Repository::cacheGet($cacheKey); if(is_array($cached))return $cached;
+        foreach([$name.' (TV series)',$name.' (American TV series)',$name] as $candidate){
+            if(self::remoteBudgetExpired())break;
+            $url='https://en.wikipedia.org/api/rest_v1/page/summary/'.rawurlencode(str_replace(' ','_',$candidate));
+            $data=self::remoteJson($url); if(!$data||($data['type']??'')==='disambiguation')continue;
+            $text=(string)($data['description']??'').' '.(string)($data['extract']??'');
+            if(!preg_match('/\b(television series|TV series|television show|TV show|sitcom|miniseries)\b/i',$text))continue;
+            $result=['summary'=>trim(strip_tags((string)($data['extract']??''))),'image'=>(string)($data['originalimage']['source']??$data['thumbnail']['source']??''),'url'=>(string)($data['content_urls']['desktop']['page']??'')];
+            \Vaultcast\Repository::cachePut($cacheKey,$result,604800); return $result;
+        }
+        return [];
+    }
+    public static function tmdbShowLookup(string $title): ?array {
+        $clean=trim((string)preg_replace('/\s+/u',' ',$title)); if($clean===''||self::tmdbKey()==='') return null;
+        $cacheKey='posters-tmdb-show:'.hash('sha256',mb_strtolower($clean,'UTF-8'));
+        $cached=\Vaultcast\Repository::cacheGet($cacheKey); if(is_array($cached))return $cached;
+        $search=self::tmdbGet('/search/tv',['query'=>$clean,'include_adult'=>'false']);
+        $hits=(array)($search['results']??[]); if(!$hits)return null; $best=null; $score=-1;
+        foreach($hits as $hit){if(!is_array($hit)||!empty($hit['adult']))continue;$s=Matching::titleScore($clean,(string)($hit['name']??''));if($s>$score){$score=$s;$best=$hit;}}
+        if(!$best||$score<65)return null;
+        $detail=self::tmdbGet('/tv/'.(int)$best['id'],['append_to_response'=>'credits,external_ids'])??$best;
+        \Vaultcast\Repository::cachePut($cacheKey,$detail,604800);
+        return $detail;
+    }
     /** Throttled JSON GET inside the current remote budget; null on any failure. */
     public static function remoteJson(string $url, array $headers = [], int $timeout = 8): ?array {
         self::throttle();
         $body = self::httpGet($url, false, $timeout, $headers);
         $j = $body === null ? null : json_decode($body, true);
         return is_array($j) ? $j : null;
-    }
-    /** OMDb record by IMDb id, or by title/year when no id is known. */
-    public static function omdbById(string $imdb, string $title, ?int $year): ?array {
-        $key = self::omdbApiKey();
-        if ($key === '') return null;
-        if (preg_match('/^tt\d{5,10}$/D', $imdb)) {
-            $d = self::remoteJson('https://www.omdbapi.com/?' . http_build_query(['apikey' => $key, 'i' => $imdb, 'plot' => 'short']));
-            return is_array($d) && strtolower((string)($d['Response'] ?? '')) === 'true' ? $d : null;
-        }
-        return $title !== '' ? self::omdbLookup($title, $year, $key) : null;
-    }
-    /** OMDb API key from settings (empty string when not configured). */
-    private static function omdbApiKey(): string {
-        $s = Store::settings();
-        $p = $s['posters'] ?? [];
-        $key = trim((string)($p['omdb_api_key'] ?? ''));
-        return $key;
     }
     /**
      * Show folder on disk from a catalogue item (…/Show Name (1994)/Season 1/ep.mkv).
@@ -200,6 +226,13 @@ class Posters {
                 if ($saved) return $saved;
             }
         }
+        $tmdb=self::tmdbShowLookup($showName);
+        if($tmdb&&!empty($tmdb['poster_path'])){
+            $saved=self::downloadToCache(self::showCachePath($showKey),'https://image.tmdb.org/t/p/w500'.$tmdb['poster_path']);
+            if($saved)return $saved;
+        }
+        $wiki=self::wikipediaShowMetadata($showName);
+        if(!empty($wiki['image'])){$saved=self::downloadToCache(self::showCachePath($showKey),(string)$wiki['image']);if($saved)return $saved;}
         return self::fetchTvMazeShow($showKey, $showName);
     }
     public static function resolveItem(array $item, bool $fetch = true): ?string {
@@ -249,7 +282,7 @@ class Posters {
             }
             return self::resolveShow($key, $item['show'], $localShow, $fetch, $showDir);
         }
-        // Movies / Disney: local cache, then OMDb (if key set) → Wikipedia when $fetch
+        // Movies / Disney: local cache, then TMDB → Wikipedia when $fetch
         if ($type === 'movies' || $type === 'disney' || ($kind === 'video' && empty($item['show']))) {
             $id = (string)($item['id'] ?? '');
             $cached = self::movieCachePath($id);
@@ -296,7 +329,7 @@ class Posters {
         $cached = self::movieCachePath($itemId);
         return is_file($cached) && filesize($cached) > 100;
     }
-    /** Wall-clock deadline (microtime) for remote OMDb/Wikipedia/TVMaze work. Null = unlimited. */
+    /** Wall-clock deadline (microtime) for remote TMDB/Wikipedia/TVMaze work. Null = unlimited. */
     private static $remoteDeadline = null;
 
     /**
@@ -657,7 +690,7 @@ class Posters {
         return [
             'ok' => true,
             'enabled' => self::enabled(),
-            'omdb_configured' => self::omdbApiKey() !== '',
+            'tmdb_configured' => self::tmdbKey() !== '',
             'shows' => $shows,
             'movies' => $movies,
             'games' => $games,
@@ -941,9 +974,20 @@ class Posters {
     public static function showSynopsis(string $showKey, string $showName, bool $refresh = false): ?string {
         $pin = self::showMetaPin($showKey);
         if ($pin && is_string($pin['summary'] ?? null) && $pin['summary'] !== '') return $pin['summary'];
+        $tmdb=self::tmdbShowLookup($showName);
+        if($tmdb&&!empty($tmdb['overview']))return trim(strip_tags((string)$tmdb['overview']));
+        $wiki=self::wikipediaShowMetadata($showName);
+        if(!empty($wiki['summary']))return (string)$wiki['summary'];
         $guide = self::tvMazeEpisodeGuide($showKey, $showName, $refresh);
         if (is_array($guide) && !empty($guide['summary'])) return (string)$guide['summary'];
         return null;
+    }
+    public static function showSynopsisSource(string $showKey, string $showName): ?string {
+        $pin=self::showMetaPin($showKey);
+        if($pin&&!empty($pin['summary'])&&!empty($pin['provider']))return (string)$pin['provider'];
+        $tmdb=self::tmdbShowLookup($showName); if($tmdb&&!empty($tmdb['overview']))return 'tmdb';
+        $wiki=self::wikipediaShowMetadata($showName); if(!empty($wiki['summary']))return 'wikipedia';
+        return 'tvmaze';
     }
     public static function movieSynopsisCachePath(string $itemId): string {
         $d = STREAM_DATA . '/synopsis';
@@ -951,10 +995,10 @@ class Posters {
         return $d . '/movie_' . preg_replace('/[^a-f0-9]/', '', $itemId) . '.json';
     }
     /**
-     * Movie synopsis: OMDb Plot (when key set) → Wikipedia REST summary.
+     * Movie synopsis: TMDB overview → Wikipedia REST summary.
      * Cached on disk.
      */
-    /** Cached movie synopsis only (pin or disk). Never hits OMDb/Wikipedia. */
+    /** Cached movie synopsis only (pin or disk). Never hits TMDB/Wikipedia. */
     public static function movieSynopsisCached(string $itemId): ?array {
         $pin = MetadataPins::get('movie_synopsis', $itemId);
         if ($pin !== null && is_string($pin['summary'] ?? null) && ($pin['summary'] !== '' || !empty($pin['manual']))) {
@@ -985,16 +1029,12 @@ class Posters {
         $summary = null;
         $source = null;
 
-        // Prefer OMDb when API key is configured
-        $apiKey = self::omdbApiKey();
-        if ($apiKey !== '') {
-            $omdb = self::omdbLookup($title, $year, $apiKey);
-            if (is_array($omdb) && isset($omdb['Rated']) && class_exists('ContentRatings')) ContentRatings::capture('item:' . $itemId, $omdb['Rated'], 'omdb');
-            if (is_array($omdb) && class_exists('SmartCollections')) SmartCollections::captureOmdb($itemId, $omdb);
-            if (is_array($omdb) && !empty($omdb['Plot']) && strtolower((string)$omdb['Plot']) !== 'n/a') {
-                $summary = trim((string)$omdb['Plot']);
-                $source = 'omdb:' . ($omdb['imdbID'] ?? '');
-            }
+        $tmdb=self::tmdbMovieLookup($title,$year);
+        if($tmdb){
+            if(!empty($tmdb['id']))$source='tmdb:'.(int)$tmdb['id'];
+            if(!empty($tmdb['overview']))$summary=trim((string)$tmdb['overview']);
+            if($summary&&class_exists('SmartCollections'))SmartCollections::captureTmdb($itemId,$tmdb);
+            if(!empty($tmdb['id'])&&class_exists('ContentRatings')){$rating=ContentRatings::tmdbMovieCertification((int)$tmdb['id']);if($rating!=='')ContentRatings::capture('item:'.$itemId,$rating,'tmdb');}
         }
 
         // Wikipedia fallback
@@ -1036,7 +1076,7 @@ class Posters {
         return $summary;
     }
     /**
-     * Movie / Disney poster: OMDb (preferred when key set) → Wikipedia thumbnail.
+     * Movie / Disney poster: TMDB → Wikipedia thumbnail.
      */
     /** Fix Match poster pin: the chosen result's image / exact page. */
     public static function moviePosterPinPath(string $itemId): string {
@@ -1074,11 +1114,11 @@ class Posters {
             return null;
         }
 
-        // 1) OMDb
-        $apiKey = self::omdbApiKey();
-        if ($apiKey !== '') {
-            $saved = self::fetchOmdbMoviePoster($dest, $title, $year, $apiKey, $itemId);
-            if ($saved) return $saved;
+        // 1) TMDB
+        $tmdb=self::tmdbMovieLookup($title,$year);
+        if($tmdb&&!empty($tmdb['poster_path'])){
+            $saved=self::downloadToCache($dest,'https://image.tmdb.org/t/p/w500'.$tmdb['poster_path']);
+            if($saved)return $saved;
         }
 
         // 2) Wikipedia fallback
@@ -1098,103 +1138,6 @@ class Posters {
         }
         return null;
     }
-    /**
-     * Look up a movie on OMDb and download its Poster into $dest.
-     */
-    private static function fetchOmdbMoviePoster(string $dest, string $title, ?int $year, string $apiKey, string $itemId = ''): ?string {
-        $hit = self::omdbLookup($title, $year, $apiKey);
-        if (!is_array($hit)) return null;
-        if ($itemId !== '' && class_exists('ContentRatings') && isset($hit['Rated'])) ContentRatings::capture('item:' . $itemId, $hit['Rated'], 'omdb');
-        $poster = trim((string)($hit['Poster'] ?? ''));
-        if ($poster === '' || strtolower($poster) === 'n/a') return null;
-        return self::downloadToCache($dest, $poster);
-    }
-    /**
-     * OMDb title lookup. Returns the decoded response array or null.
-     * Uses ?t= (title) with optional year. Falls back to ?s= search if needed.
-     * @return array|null
-     */
-    private static function omdbLookup(string $title, ?int $year, string $apiKey): ?array {
-        if ($title === '' || $apiKey === '') return null;
-        $clean = trim(preg_replace('/\s+/', ' ', $title));
-        // Strip common release-group / quality noise that breaks search
-        $clean = preg_replace('/\b(1080p|720p|2160p|4k|bluray|blu-ray|webrip|web-dl|hdtv|x264|x265|hevc|aac|dts|yify|rarbg)\b/i', '', $clean);
-        $clean = trim(preg_replace('/\s+/', ' ', (string)$clean));
-        if ($clean === '') return null;
-
-        // Primary: exact title lookup
-        self::throttle();
-        $params = [
-            'apikey' => $apiKey,
-            't' => $clean,
-            'type' => 'movie',
-            'plot' => 'short',
-        ];
-        if ($year && $year > 1900 && $year < 2100) {
-            $params['y'] = (string)$year;
-        }
-        $url = 'https://www.omdbapi.com/?' . http_build_query($params);
-        $json = self::httpGet($url, false, 10);
-        if ($json !== null) {
-            $data = json_decode($json, true);
-            if (is_array($data) && strtolower((string)($data['Response'] ?? '')) === 'true') {
-                return $data;
-            }
-        }
-
-        // Fallback: search, then re-fetch by imdbID for full poster/plot
-        self::throttle();
-        $sParams = [
-            'apikey' => $apiKey,
-            's' => $clean,
-            'type' => 'movie',
-        ];
-        if ($year && $year > 1900 && $year < 2100) {
-            $sParams['y'] = (string)$year;
-        }
-        $sUrl = 'https://www.omdbapi.com/?' . http_build_query($sParams);
-        $sJson = self::httpGet($sUrl, false, 10);
-        if ($sJson === null) return null;
-        $sData = json_decode($sJson, true);
-        if (!is_array($sData) || strtolower((string)($sData['Response'] ?? '')) !== 'true') return null;
-        $results = $sData['Search'] ?? [];
-        if (!is_array($results) || $results === []) return null;
-
-        // Pick best match by title/year
-        $best = null;
-        $bestScore = -1;
-        $titleLower = strtolower($clean);
-        foreach ($results as $r) {
-            if (!is_array($r)) continue;
-            $rTitle = strtolower(trim((string)($r['Title'] ?? '')));
-            $score = 0;
-            if ($rTitle === $titleLower) $score += 100;
-            elseif ($rTitle !== '' && (strpos($rTitle, $titleLower) !== false || strpos($titleLower, $rTitle) !== false)) $score += 40;
-            if ($year && !empty($r['Year'])) {
-                $ry = (int)preg_replace('/\D.*/', '', (string)$r['Year']);
-                if ($ry === $year) $score += 50;
-                elseif (abs($ry - $year) <= 1) $score += 15;
-            }
-            if ($score > $bestScore) {
-                $bestScore = $score;
-                $best = $r;
-            }
-        }
-        if (!$best || empty($best['imdbID'])) return null;
-
-        self::throttle();
-        $iUrl = 'https://www.omdbapi.com/?' . http_build_query([
-            'apikey' => $apiKey,
-            'i' => $best['imdbID'],
-            'plot' => 'short',
-        ]);
-        $iJson = self::httpGet($iUrl, false, 10);
-        if ($iJson === null) return null;
-        $iData = json_decode($iJson, true);
-        if (!is_array($iData) || strtolower((string)($iData['Response'] ?? '')) !== 'true') return null;
-        return $iData;
-    }
-
     /** Persistent short-TTL fail cache so Keep fetching advances past hard misses. */
     private static function failCacheFile(): string {
         return STREAM_DATA . '/poster_fetch_fails.json';

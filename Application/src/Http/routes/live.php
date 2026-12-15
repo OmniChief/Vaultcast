@@ -240,7 +240,7 @@ if ($__liveAction !== null) {
         header('Location: ' . $base . '/netplay/application/live/' . $__liveAction . ($query === '' ? '' : '?' . $query), true, 307);
         exit;
     }
-    $readActions = [ 'guide', 'now', 'iptv', 'iptv_status', 'file', 'iptv_hls', 'logo', 'local_file', 'station', 'catalogue', 'programme_source', 'duration', 'channel_logo', 'iptv_browse', 'epg_refresh', 'm3u', 'tune', 'tv_studio', 'tv_preview', 'tv_health', 'xmltv', 'playlist', 'channels', 'radio', 'radio_search', 'epg_channels'];
+    $readActions = [ 'guide', 'now', 'iptv', 'iptv_status', 'file', 'iptv_hls', 'logo', 'local_file', 'station', 'catalogue', 'programme_source', 'duration', 'channel_logo', 'iptv_browse', 'epg_refresh', 'm3u', 'tune', 'tv_studio', 'tv_preview', 'tv_health', 'xmltv', 'playlist', 'channels', 'radio', 'radio_search', 'epg_channels', 'tmdb_metadata'];
     $writeActions = ['tv_slot_preview','iptv_preview','station', 'iptv_add', 'iptv_remove', 'iptv_toggle', 'iptv_probe', 'iptv_save', 'epg_refresh', 'tv_studio', 'tv_channels', 'channel_logo', 'radio_save', 'epg_map'];
     $m = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     $isWrite = ($m === 'POST' || $m === 'PUT' || $m === 'PATCH' || $m === 'DELETE');
@@ -264,6 +264,10 @@ if ($__liveAction !== null) {
         list($slugs) = live_channel_slugs_current();
         header('Cache-Control: no-store');
         json_out(['ok' => true, 'channels' => $slugs]);
+    }
+    if ($__liveAction === 'tmdb_metadata') {
+        $kind=(string)($_GET['kind']??'movie');$id=(string)($_GET['id']??'');$title=(string)($_GET['title']??'');$year=isset($_GET['year'])?(int)$_GET['year']:null;
+        json_out(PublicMetadata::tmdbDetails($kind,$id,$title,$year));
     }
     try {
         if(in_array($__liveAction,['radio','radio_search','radio_save','epg_channels','epg_map'],true))header('Cache-Control: private, no-store');

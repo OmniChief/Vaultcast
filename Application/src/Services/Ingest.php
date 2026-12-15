@@ -2,7 +2,7 @@
 declare(strict_types=1);
 /**
  * Ingest inbox: finished torrents wait for the admin to choose TV / Movie / Anime,
- * pick the online match (TVMaze / OMDb / Wikipedia), review per-file mapping, then move
+ * pick the online match (TMDB / TVMaze / Wikipedia), review per-file mapping, then move
  * into the right library layout and catalogue (with overrides + show pin).
  *
  * data/ingest_inbox.json: { items: { <hash>: {name, status: awaiting|dismissed|imported, first_seen, ...} } }
@@ -245,7 +245,7 @@ class Ingest {
             $rows = PublicMetadata::search($kind, $q)['results'];
             return ['ok' => true, 'kind' => $kind, 'query' => $q, 'results' => $rows];
         }
-        // "Initial D 2005" -> search "Initial D", rank the 2005 hit first (OMDb s= does not match a trailing year)
+        // "Initial D 2005" -> search "Initial D", rank the 2005 hit first (the provider search can miss a trailing year)
         $year = null; $title = $q;
         if (preg_match('/^(.*?)[\s(\[]*((?:19|20)\d{2})[)\]]?\s*$/', $q, $m) && trim($m[1]) !== '') { $title = trim($m[1]); $year = (int)$m[2]; }
         $r = MediaManager::searchMetadata(['query' => $title, 'kind' => 'movie']);
@@ -452,7 +452,7 @@ class Ingest {
             $moved[] = [$dest, $sectionId];
             $results[] = ['path' => $path, 'ok' => true, 'dest' => $dest];
             $pending[$dest] = $kind === 'movie'
-                ? ['title' => $body['title'], 'year' => $body['year'], 'imdb_id' => ($b['match']['source'] ?? '') === 'omdb' ? (string)($b['match']['id'] ?? '') : null]
+                ? ['title' => $body['title'], 'year' => $body['year'], 'imdb_id' => null]
                 : ['season' => $body['season'], 'episode' => $body['episode'], 'episode_title' => $body['episode_title'] !== '' ? $body['episode_title'] : null];
             // Remember the move at once so a retry after an interruption reports it as done
             $st = self::store();

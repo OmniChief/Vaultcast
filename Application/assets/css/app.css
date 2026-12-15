@@ -1177,6 +1177,9 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .stalker-vod-detail-poster img { width:100%; height:100%; object-fit:contain; }
 .stalker-vod-detail-copy h1 { margin:8px 0 12px; }
 .stalker-vod-detail-copy > p { max-width:75ch; }
+.stalker-tmdb-metadata { max-width:75ch; padding:16px 18px; margin:14px 0; border:1px solid var(--border); border-radius:var(--radius-md); background:var(--surface-2); }
+.stalker-tmdb-metadata h2 { margin:0 0 8px; }
+.tmdb-attribution img { display:block; }
 .stalker-vod-inline { position:relative; width:100%; background:#000; border-radius:var(--radius-lg); overflow:hidden; }
 .detail-player .stalker-vod-inline { aspect-ratio:16/9; min-height:220px; display:block; }
 .stalker-page-body { margin-inline:var(--gutter); min-width:0; }

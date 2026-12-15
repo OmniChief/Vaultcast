@@ -50,7 +50,7 @@
     var clear = check('Remove the PIN', false, current.kid ? 'Not possible while the kids profile is on.' : '');
     var note = el('p', { className:'muted', role:'status', text: current.has_pin ? 'A PIN is set.' : 'No PIN yet. Kids profiles need one.' });
     var save = el('button', { className:'btn primary', type:'button', text:'Save parental controls' });
-    var body = el('div', { className:'stack parental-admin' }, [el('p', { className:'muted', text:'Limits apply on every device this person signs in on. Age ratings come from the files\u2019 NFO, OMDb and TMDB; you can correct one on a title\u2019s page.' }), f.node, self.node, pin.node, current.has_pin ? clear.node : null, note, save]);
+    var body = el('div', { className:'stack parental-admin' }, [el('p', { className:'muted', text:'Limits apply on every device this person signs in on. Age ratings come from the files\u2019 NFO and TMDB; you can correct one on a title\u2019s page.' }), f.node, self.node, pin.node, current.has_pin ? clear.node : null, note, save]);
     var d = dialog('Parental controls · ' + text(user.display_name || user.username, 'User'), body);
     save.onclick = function(){
       save.disabled = true; note.textContent = 'Saving…';

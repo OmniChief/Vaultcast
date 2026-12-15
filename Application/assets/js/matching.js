@@ -86,7 +86,7 @@
     var kids;
     if (sec === 'ingest') {
       kids = [ h('h2', { text: 'Ingest inbox' }),
-        h('p', { className: 'muted', text: 'Finished downloads wait here. Say whether each one is a TV show, movie or anime, pick the online match (TVMaze / OMDb / Wikipedia), check the episode mapping, then import into the right library folder.' }), host ];
+        h('p', { className: 'muted', text: 'Finished downloads wait here. Say whether each one is a TV show, movie or anime, pick the online match (TMDB / TVMaze / Wikipedia), check the episode mapping, then import into the right library folder.' }), host ];
       setTimeout(function(){ renderIngest(host); }, 0);
     } else if (sec === 'matching') {
       kids = [ h('h2', { text: 'Fix matching' }),
@@ -182,7 +182,7 @@
         return h('button', { type: 'button', className: 'settings-choice' + (W.kind === k ? ' active' : ''), onClick: function(){
           if (W.kind === k) return;
           W.kind = k; W.match = null; W.plan = null; paintKind(); paintSearch(true); clear(step3);
-        }}, [ h('strong', { text: KIND_LABEL[k] }), h('span', { className: 'muted', text: k === 'movie' ? 'OMDb / Wikipedia · Title (Year)/' : (k === 'anime' ? 'TVMaze · Anime library' : 'TVMaze · Show/Season NN/') }) ]);
+        }}, [ h('strong', { text: KIND_LABEL[k] }), h('span', { className: 'muted', text: k === 'movie' ? 'TMDB / Wikipedia · Title (Year)/' : (k === 'anime' ? 'TVMaze · Anime library' : 'TVMaze · Show/Season NN/') }) ]);
       })));
     }
     function paintSearch(auto){
@@ -425,7 +425,7 @@
           if (r.unavailable) { pres.appendChild(h('p', { className: 'muted', text: r.unavailable })); return; }
           (r.results || []).slice(0, 10).forEach(function(m){
             var isMaze = m.source === 'tvmaze';
-            var meta = [m.matched_via, m.network || m.type, m.language, (m.genres || []).join(', '), isMaze ? 'Use #' + m.id : (m.source === 'omdb' ? 'synopsis + poster, episodes via IMDb id' : 'synopsis + poster only')].filter(Boolean).join(' · ');
+            var meta = [m.matched_via, m.network || m.type, m.language, (m.genres || []).join(', '), isMaze ? 'Use #' + m.id : (m.source === 'tmdb' ? 'synopsis + poster, episode schedule via TVMaze' : 'synopsis + poster only')].filter(Boolean).join(' · ');
             pres.appendChild(h('button', { type: 'button', className: 'nsm-result' + (isMaze && guide && +guide.id === +m.id ? ' active' : ''), onClick: function(){
               var match = { source: m.source, id: m.id, title: m.title, year: m.year || null, summary: m.summary || '', image: m.image || null, page_title: m.page_title || null, url: m.url || null };
               doPin(isMaze ? { provider: 'tvmaze', tvmaze_id: m.id, name: m.title, rename_to: renameIn.value.trim(), match: match }
@@ -805,7 +805,7 @@
     save.addEventListener('click', function(){
       if (!t.value.trim()) return toast('Title required', { kind: 'bad' });
       busy(save, true, 'Saving…');
-      api('/admin/match/movie/' + itemId, { method: 'POST', body: { title: t.value.trim(), year: num(y.value), imdb_id: chosen && chosen.source === 'omdb' ? chosen.id : null, image: chosen && chosen.image ? chosen.image : null, match: chosen ? { source: chosen.source, id: chosen.id, title: chosen.title, year: chosen.year || null, summary: chosen.summary || '', url: chosen.url || null, image: chosen.image || null, page_title: chosen.page_title || null, summary_provider:chosen.summary_provider || null, summary_url:chosen.summary_url || null, summary_id:chosen.summary_id || null } : null } }).then(function(r){
+      api('/admin/match/movie/' + itemId, { method: 'POST', body: { title: t.value.trim(), year: num(y.value), imdb_id: null, image: chosen && chosen.image ? chosen.image : null, match: chosen ? { source: chosen.source, id: chosen.id, title: chosen.title, year: chosen.year || null, summary: chosen.summary || '', url: chosen.url || null, image: chosen.image || null, page_title: chosen.page_title || null, summary_provider:chosen.summary_provider || null, summary_url:chosen.summary_url || null, summary_id:chosen.summary_id || null } : null } }).then(function(r){
         busy(save, false);
         if (!r.ok) return toast(r.error || 'Failed', { kind: 'bad' });
         if (r.warning) toast(r.warning, {kind:'warn'});

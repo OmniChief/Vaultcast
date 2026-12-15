@@ -2480,7 +2480,7 @@ class Catalogue {
 
     /**
      * Item detail for the movie/show page. Instant: MariaDB item + disk-cached synopsis only.
-     * Never blocks on Wikipedia/OMDb/TVMaze (those run via itemSynopsisFetch). Skips ffprobe
+     * Never blocks on TMDB/Wikipedia/TVMaze (those run via itemSynopsisFetch). Skips ffprobe
      * unless ?probe=1 / ?audio=1 — needs_convert uses the extension fallback.
      */
     public static function itemDetail(string $itemId, bool $fetchSynopsis = true): ?array {
@@ -2529,7 +2529,7 @@ class Catalogue {
         return ['ok' => true, 'item' => $pub];
     }
 
-    /** Background synopsis fill: may hit OMDb/Wikipedia/TVMaze. Call after itemDetail has painted. */
+    /** Background synopsis fill: may hit TMDB/Wikipedia/TVMaze. Call after itemDetail has painted. */
     public static function itemSynopsisFetch(string $itemId): ?array {
         $it = self::item($itemId);
         if (!$it || !class_exists('Posters')) return null;
@@ -2542,12 +2542,13 @@ class Catalogue {
             if (($type === 'tv' || $type === 'anime') && !empty($it['show'])) {
                 $key = self::showKey($it['section'] ?? '', $it['show']);
                 $synopsis = Posters::showSynopsis($key, $it['show']);
-                $source = $synopsis ? 'tvmaze' : null;
+                $source = $synopsis ? Posters::showSynopsisSource($key, $it['show']) : null;
             } elseif (($it['media_kind'] ?? '') === 'rom') {
                 $synopsis=Posters::gameSynopsis($it);$source=Posters::gameSynopsisCached($it['id'])['source'];
             } elseif ($type === 'movies' || $type === 'disney' || (($it['media_kind'] ?? '') === 'video' && empty($it['show']))) {
                 $synopsis = Posters::movieSynopsis($it['id'], $it['title'] ?? '', isset($it['year']) ? (int)$it['year'] : null);
-                $source = $synopsis ? 'wikipedia' : null;
+                $cached = Posters::movieSynopsisCached($it['id']);
+                $source = $synopsis ? (string)($cached['source'] ?? 'tmdb') : null;
             } else {
                 return null;
             }

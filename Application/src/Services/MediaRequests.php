@@ -20,7 +20,7 @@ final class MediaRequests
     const OPEN = ['pending', 'approved', 'downloading'];
     const DEFAULTS = ['enabled' => true, 'limit_count' => 10, 'limit_days' => 7, 'auto_roles' => [], 'auto_users' => [], 'auto_direct' => true, 'acquire' => true, 'user_limits' => [], 'user_role' => true];
     const POSTER_HOSTS = '/^(?:image\.tmdb\.org|static\.tvmaze\.com|[a-z0-9-]+\.mzstatic\.com|upload\.wikimedia\.org|m\.media-amazon\.com|ia\.media-imdb\.com)$/iD';
-    const SOURCES = ['tmdb' => 'TMDB', 'tvmaze' => 'TVmaze', 'omdb' => 'OMDb', 'itunes' => 'iTunes', 'wikipedia' => 'Wikipedia'];
+    const SOURCES = ['tmdb' => 'TMDB', 'tvmaze' => 'TVmaze', 'itunes' => 'iTunes', 'wikipedia' => 'Wikipedia'];
     private static $config = null;
     private static $index = null;
 
@@ -101,7 +101,7 @@ final class MediaRequests
 
     public static function ratingsAvailable(): bool
     {
-        return CollectionDiscovery::tmdbKey() !== '' || PublicMetadata::omdbKey() !== '';
+        return CollectionDiscovery::tmdbKey() !== '';
     }
 
     public static function acquisitionReady(): array
@@ -143,7 +143,7 @@ final class MediaRequests
         $cfg = self::config();
         $out = ['ok' => true, 'enabled' => $cfg['enabled'], 'create' => self::canCreate($user), 'manage' => self::canManage($user), 'admin' => ($user['role'] ?? '') === 'admin',
             'restricted' => Parental::restricted($user), 'limit' => null, 'acquisition' => self::acquisitionReady(),
-            'providers' => ['movie' => CollectionDiscovery::tmdbKey() !== '' ? 'TMDB' : (PublicMetadata::omdbKey() !== '' ? 'iTunes, Wikipedia and OMDb' : 'iTunes and Wikipedia'), 'tv' => 'TVmaze'], 'pending' => 0];
+            'providers' => ['movie' => CollectionDiscovery::tmdbKey() !== '' ? 'TMDB, iTunes and Wikipedia' : 'iTunes and Wikipedia', 'tv' => CollectionDiscovery::tmdbKey() !== '' ? 'TMDB and TVmaze schedules' : 'TVmaze'], 'pending' => 0];
         $out['ratings_needed'] = $out['restricted'] && !self::ratingsAvailable();
         try {
             if ($out['create'] && !$out['manage']) {
@@ -192,13 +192,6 @@ final class MediaRequests
         return self::http('https://api.themoviedb.org/3' . $path . ($q ? '?' . http_build_query($q) : ''), $headers);
     }
 
-    private static function omdb(array $q): ?array
-    {
-        $key = PublicMetadata::omdbKey();
-        if ($key === '') return null;
-        $j = self::http('https://www.omdbapi.com/?' . http_build_query(['apikey' => $key] + $q));
-        return is_array($j) && strcasecmp((string)($j['Response'] ?? 'True'), 'False') !== 0 ? $j : null;
-    }
 
     private static function poster($url): string
     {
@@ -243,7 +236,7 @@ final class MediaRequests
         $res = PublicMetadata::search('movie', $query);
         foreach (array_slice((array)($res['results'] ?? []), 0, 16) as $r) {
             if (!is_array($r) || !isset(self::SOURCES[(string)($r['source'] ?? '')])) continue;
-            $extra = ($r['source'] ?? '') === 'omdb' ? ['imdb_id' => (string)$r['id']] : [];
+            $extra = [];
             $row = self::row('movie', (string)$r['source'], (string)($r['id'] ?? ''), $r['title'] ?? '', $r['year'] ?? 0, $r['summary'] ?? '', $r['image'] ?? '', $extra);
             if ($row) $rows[] = $row;
         }
@@ -278,9 +271,6 @@ final class MediaRequests
         } elseif ($type === 'movie' && $source === 'tmdb' && ctype_digit($id)) {
             $j = self::tmdb('/movie/' . (int)$id);
             if ($j && empty($j['adult'])) $row = self::row('movie', 'tmdb', (string)(int)$id, $j['title'] ?? '', substr((string)($j['release_date'] ?? ''), 0, 4), $j['overview'] ?? '', !empty($j['poster_path']) ? 'https://image.tmdb.org/t/p/w342' . $j['poster_path'] : '', ['imdb_id' => (string)($j['imdb_id'] ?? '')]);
-        } elseif ($type === 'movie' && $source === 'omdb' && preg_match('/^tt\d{5,10}$/D', $id)) {
-            $j = self::omdb(['i' => $id]);
-            if ($j) $row = self::row('movie', 'omdb', $id, $j['Title'] ?? '', substr((string)($j['Year'] ?? ''), 0, 4), strcasecmp((string)($j['Plot'] ?? ''), 'N/A') ? ($j['Plot'] ?? '') : '', strcasecmp((string)($j['Poster'] ?? ''), 'N/A') ? ($j['Poster'] ?? '') : '', ['imdb_id' => $id]);
         }
         if ($row) self::remember($row);
         return $row;
@@ -333,11 +323,6 @@ final class MediaRequests
                 $raw = self::certification((array)($j['results'] ?? []), false);
                 break;
             }
-        }
-        if ($raw === '' && PublicMetadata::omdbKey() !== '') {
-            $j = $imdb !== '' ? self::omdb(['i' => $imdb]) : self::omdb(['t' => $row['title'], 'type' => $tv ? 'series' : 'movie'] + ($row['year'] ? ['y' => $row['year']] : []));
-            $r = trim((string)($j['Rated'] ?? ''));
-            if ($r !== '' && strcasecmp($r, 'N/A') !== 0) $raw = $r;
         }
         $raw = mb_substr($raw, 0, 40);
         $out = ['bucket' => ContentRatings::normalise($raw), 'raw' => $raw];

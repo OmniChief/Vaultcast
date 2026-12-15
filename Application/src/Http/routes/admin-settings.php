@@ -60,6 +60,16 @@ if ($path === '/admin/folders/check' && $method === 'GET') {
 }
 if ($path === '/admin/settings' && $method === 'GET') {
     $out = Store::settings();
+    // Drop credentials and provider selection left by the retired OMDb metadata source.
+    if (isset($out['posters']) && is_array($out['posters'])) {
+        unset($out['posters']['omdb_api_key'], $out['posters']['provider']);
+        $stored = Store::settings();
+        if (isset($stored['posters']) && is_array($stored['posters']) && (array_key_exists('omdb_api_key', $stored['posters']) || array_key_exists('provider', $stored['posters']))) {
+            unset($stored['posters']['omdb_api_key'], $stored['posters']['provider']);
+            Store::saveSettings($stored);
+            Store::invalidate();
+        }
+    }
     // Conversion threads: stored value (existing installs: 1) and this server's CPU count as the limit.
     $cv = is_array($out['convert'] ?? null) ? $out['convert'] : [];
     $cv['max_threads'] = Convert::cpuCount();
@@ -163,6 +173,7 @@ if ($path === '/admin/settings' && $method === 'POST') {
     if (!array_key_exists('apply_to_existing', $tr)) $tr['apply_to_existing'] = true;
     unset($tr);
     if ($newFeeds !== null) $cur['acquisition']['feeds'] = $newFeeds;
+    if (isset($cur['posters']) && is_array($cur['posters'])) unset($cur['posters']['omdb_api_key'], $cur['posters']['provider']);
     Store::saveSettings($cur);
     Store::invalidate();
     $extra = [];

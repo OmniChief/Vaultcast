@@ -320,11 +320,12 @@ final class SmartCollections
     }
 
     // ------------------------------------------------------------------ facts index
-    /** Remember OMDb genres and people for a film when the synopsis/poster lookup already has them. */
-    public static function captureOmdb(string $itemId, array $omdb): void
+    /** Remember TMDB genres and people for a film when metadata lookup already has them. */
+    public static function captureTmdb(string $itemId, array $tmdb): void
     {
-        $genres = self::tagList(explode(',', (string)($omdb['Genre'] ?? '')));
-        $people = self::tagList(array_merge(explode(',', (string)($omdb['Actors'] ?? '')), explode(',', (string)($omdb['Director'] ?? ''))));
+        $genres = self::tagList(array_map(static function($row){return (string)($row['name']??'');},(array)($tmdb['genres']??[])));
+        $credits=(array)($tmdb['credits']??[]);
+        $people = self::tagList(array_merge(array_map(static function($row){return (string)($row['name']??'');},array_slice((array)($credits['cast']??[]),0,20)),array_map(static function($row){return (string)($row['name']??'');},array_slice((array)($credits['crew']??[]),0,20))));
         if ($genres === '' && $people === '') return;
         try {
             self::q("INSERT INTO vaultcast_smart_facts (item_id,genres,people,sig,updated_at) VALUES (?,?,?,'',?) ON DUPLICATE KEY UPDATE genres=IF(genres='',VALUES(genres),genres), people=IF(people='',VALUES(people),people)", [$itemId, $genres, $people, time()]);

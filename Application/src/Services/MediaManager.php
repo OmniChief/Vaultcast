@@ -257,9 +257,8 @@ class MediaManager {
     }
 
     /**
-     * Online metadata search — TVMaze for TV/anime; OMDb (primary) + Wikipedia fallback for movies.
-     * Movies always prefer OMDb for posters + plot. Uses a public free OMDb key
-     * (no registration required for basic title lookups).
+     * Online metadata search — TMDB for movies and series; TVMaze for schedules; Wikipedia fallback.
+     * TMDB is the primary movie metadata source; Wikipedia remains a fallback.
      */
     public static function searchMetadata(array $opts = []): array {
         $q = trim((string)($opts['query'] ?? $opts['q'] ?? ''));

@@ -692,11 +692,7 @@ class Matching {
         $metaOnly = false;
         if ($match && ($match['source'] ?? '') !== 'tvmaze' && $provider === 'tvmaze' && $id <= 0) {
             // A non-TVmaze pick pins its own synopsis/poster. Episode numbering still needs TVmaze,
-            // which we only take from an exact IMDb id (OMDb), never from a title guess.
-            if (($match['source'] ?? '') === 'omdb' && preg_match('/^tt\d+$/', (string)($match['id'] ?? ''))) {
-                $hit = self::tvmazeSearch('imdb:' . $match['id']);
-                if ($hit) $id = (int)$hit[0]['id'];
-            }
+            // which remains on TVMaze schedule metadata; TMDB metadata matches stay pinned separately.
             if ($id <= 0) $metaOnly = true;
         }
         $o = self::overrides();

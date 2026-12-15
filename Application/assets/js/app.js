@@ -6509,7 +6509,7 @@ try {
   }
   function viewStalkerVod(id){
     var parts=id.split(':'),feed=parts[1],itemId=parts.slice(2).join(':'),hint=state._stalkerVodHint,item=hint&&hint.feed===feed&&hint.item.id===itemId?hint.item:{id:itemId,name:'Provider video',kind:'vod',playable:true},attempt=0,stream=null,lookupToken=0,lookupPending=false,lookupMessage='';
-    var wrap=h('div',{className:'live-channel-page stalker-vod-detail'}),hero=h('section',{className:'stalker-vod-hero'}),host=h('div',{className:'detail-player'}),status=h('p',{role:'status',className:'muted'}),watchButton=null,playbackTicket='';
+    var wrap=h('div',{className:'live-channel-page stalker-vod-detail'}),hero=h('section',{className:'stalker-vod-hero'}),host=h('div',{className:'detail-player'}),status=h('p',{role:'status',className:'muted'}),watchButton=null,playbackTicket='',tmdbInfo=null,tmdbPending=false;
     function current(){return wrap.isConnected&&state.liveChannel===id;}
     function stop(){attempt++;closePlayer();host.replaceChildren();status.textContent='Playback stopped.';}
     function watch(e){
@@ -6599,8 +6599,10 @@ try {
       var download=canSave?h('button',{className:'btn',text:'Download',onClick:function(e){stalkerDownloadToBrowser(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget);}}):null;
       var addLibrary=canSave?h('button',{className:'btn',text:'Add to library',onClick:function(e){stalkerSaveVideo(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget,'library',playbackTicket);}}):null;
       watchButton=h('button',{className:'btn primary',text:'Play again',onClick:watch});
-      var favourite=stalkerVodFavouriteButton(item,item.showName?'series':'vod',feed);
-      hero.replaceChildren(h('div',{className:'stalker-vod-detail-poster'},[item.poster?h('img',{src:item.poster,alt:'',onError:function(e){e.target.remove();}}):h('span',{text:item.name.slice(0,1).toUpperCase()})]),h('div',{className:'stalker-vod-detail-copy'},[h('span',{className:'eyebrow',text:'Provider video'}),h('h1',{text:item.name}),item.year?h('p',{className:'muted',text:item.year}):null,navButtons,sourceControls,lookupNote,h('div',{className:'row-actions'},[favourite,watchButton,download,addLibrary,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})]),item.description?h('p',{text:item.description}):null,stalkerVodMetadata(item),h('p',{className:'muted',text:'Add to library saves to your server and ingest inbox. Download prepares a video file to save on this device.'})]));
+      var favourite=stalkerVodFavouriteButton(item,item.showName?'series':'vod',feed),tmdbCard=null,tmdbPoster=tmdbInfo&&tmdbInfo.poster||item.poster;
+      if(tmdbInfo&&tmdbInfo.found){var facts=[tmdbInfo.year,tmdbInfo.genres&&tmdbInfo.genres.join(', '),tmdbInfo.runtime?tmdbInfo.runtime+' min':'',tmdbInfo.rating?'★ '+Number(tmdbInfo.rating).toFixed(1):'',tmdbInfo.director&&tmdbInfo.director.length?'Directed by '+tmdbInfo.director.join(', '):'',tmdbInfo.cast&&tmdbInfo.cast.length?'Cast: '+tmdbInfo.cast.join(', '):''].filter(Boolean).join(' · ');tmdbCard=h('section',{className:'stalker-tmdb-metadata'},[h('h2',{text:tmdbInfo.title||'TMDB details'}),facts?h('p',{className:'muted',text:facts}):null,tmdbInfo.overview?h('p',{text:tmdbInfo.overview}):null,h('a',{href:tmdbInfo.url,target:'_blank',rel:'noopener',text:'View on TMDB'})]);}
+      else if(tmdbPending)tmdbCard=h('p',{className:'muted',text:'Looking up title details on TMDB…'});
+      hero.replaceChildren(h('div',{className:'stalker-vod-detail-poster'},[tmdbPoster?h('img',{src:tmdbPoster,alt:'',onError:function(e){e.target.remove();}}):h('span',{text:item.name.slice(0,1).toUpperCase()})]),h('div',{className:'stalker-vod-detail-copy'},[h('span',{className:'eyebrow',text:'Stalker provider video'}),h('h1',{text:item.name}),item.year?h('p',{className:'muted',text:item.year}):null,navButtons,sourceControls,lookupNote,h('div',{className:'row-actions'},[favourite,watchButton,download,addLibrary,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})]),tmdbCard,item.description?h('p',{className:'muted',text:'Provider description: '+item.description}):null,stalkerVodMetadata(item),h('p',{className:'muted',text:'Add to library saves to your server and ingest inbox. Download prepares a video file to save on this device.'})]));
     }
     function normalizedVodTitle(value){
       var name=String(value||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').trim();
@@ -6676,7 +6678,7 @@ try {
     if(item._stalkerEpisodeAlternates)item._stalkerEpisodeAlternates.then(function(sources){
       if(current()&&sources.length>1){item.sources=sources;paint();}
     });
-    setTimeout(function(){if(!current())return;liveApi('stalker_vod_detail','feed='+encodeURIComponent(feed)+'&id='+encodeURIComponent(itemId)).then(function(result){if(current()&&result&&result.ok){item=Object.assign({},item,result.item,{sources:item.sources,_stalkerLookupFolders:item._stalkerLookupFolders,_stalkerLanguage:item._stalkerLanguage,_stalkerMatchTitle:item._stalkerMatchTitle,_stalkerFolder:item._stalkerFolder,showName:item.showName});paint();}}).catch(function(error){if(current())status.textContent=error.message;});findAlternateConnections();},0);
+    setTimeout(function(){if(!current())return;liveApi('stalker_vod_detail','feed='+encodeURIComponent(feed)+'&id='+encodeURIComponent(itemId)).then(function(result){if(!current()||!result||!result.ok)return;item=Object.assign({},item,result.item,{sources:item.sources,_stalkerLookupFolders:item._stalkerLookupFolders,_stalkerLanguage:item._stalkerLanguage,_stalkerMatchTitle:item._stalkerMatchTitle,_stalkerFolder:item._stalkerFolder,showName:item.showName});paint();tmdbPending=true;paint();var isShow=!!(item.showName||item.kind==='series'||item.seasonId),lookupTitle=item.showName||item.name;liveApi('tmdb_metadata','kind='+(isShow?'tv':'movie')+'&id='+encodeURIComponent(item.tmdb_id||'')+'&title='+encodeURIComponent(lookupTitle)+'&year='+encodeURIComponent(item.year||'')).then(function(meta){if(!current())return;tmdbPending=false;tmdbInfo=meta&&meta.ok&&meta.found?meta:null;paint();}).catch(function(){if(current()){tmdbPending=false;paint();}});}).catch(function(error){if(current())status.textContent=error.message;});findAlternateConnections();},0);
     // Reattach a still-playing Stalker video after returning from another tab.
     // This moves the same media element, preserving the provider session and position.
     var displayed=shell(wrap);
@@ -8569,7 +8571,7 @@ try {
     }}));
     if(!showKey&&item.media_kind==='video'){var offlineBtn=offlineButton(item);if(offlineBtn)buttons.push(offlineBtn);}
     if(can('age_ratings')&&(showKey||(item.media_kind==='video'&&!item.show_key)))buttons.push(h('button',{className:'btn ghost',type:'button',text:'Age rating',onClick:function(){
-      loadModule('vc-parental.js','VaultcastParental').then(function(mod){permissionDialog('Age rating · '+(item.show||item.title||'Title'),h('div',{className:'stack'},[h('p',{className:'muted',text:'Kids profiles hide titles above their age limit. Choose Automatic to use the rating found in NFO files, OMDb or TMDB.'}),mod.ratingControl(showKey?'show:'+showKey:'item:'+item.id)]));}).catch(function(){toast('Could not open age ratings',{kind:'bad'});});
+      loadModule('vc-parental.js','VaultcastParental').then(function(mod){permissionDialog('Age rating · '+(item.show||item.title||'Title'),h('div',{className:'stack'},[h('p',{className:'muted',text:'Kids profiles hide titles above their age limit. Choose Automatic to use the rating found in NFO files or TMDB.'}),mod.ratingControl(showKey?'show:'+showKey:'item:'+item.id)]));}).catch(function(){toast('Could not open age ratings',{kind:'bad'});});
     }}));
     if(can('timing_edit')&&!showKey&&!item.show&&item.media_kind==='video')buttons.push(h('button',{className:'btn ghost',text:'Edit credits',onClick:function(){editEpisodeSegments(item);}}));
     if (state.user && state.user.role === 'admin' && (item.type === 'roms' || item.media_kind === 'rom')) buttons.push(h('button', {className:'btn ghost', type:'button', text:'Refresh poster and synopsis', onClick:function(){ queueGameMetadata(item.id); }}));
@@ -9928,7 +9930,7 @@ try {
   }
   window.addEventListener('beforeunload',function(e){if(state.view==='settings'&&(settingsDraftChanged()||(state.settingsSection==='live-studio'&&tvs.dirty))){e.preventDefault();e.returnValue='';}});
   function renderTaskCentre(host){
-    var info={'age-ratings':['Library','Look up age ratings (NFO, OMDb, TMDB) for films and shows so kids profiles can hide what’s above their limit.'],'smart-index':['Library','Gather genres, cast and resolution so smart collections can match on them.'],browse:['Browsing','Build the search index and show summaries together. Useful after importing a large library.'],search:['Browsing','Rebuild fast search suggestions without rescanning folders.'],views:['Browsing','Prepare cached library rows, collections and the live guide.'],scan:['Library','Discover files in configured folders. Does not download artwork.'],metadata:['Library','Fetch missing artwork and descriptions, then preserve sidecars. Network requests may take time.'],'game-metadata':['Library','Refresh game posters and descriptions using the current game matching rules.'],facts:['Library','Probe file codecs and durations and store show guides. Reads media files.'],collections:['Library','Match media to public collections.'],segments:['Playback','Match episode intro/credit timings and available movie credits.'],epg:['Live','Refresh the programme guide from configured sources.'],durations:['Live','Read missing Live media durations.'],downloads:['Downloads','Import completed downloads using the configured rules.'],'site-artwork':['Artwork','Create WebP copies of bundled theme posters and custom site uploads. Originals remain unchanged.'],'drop-cleanup':['Storage','Delete the stored bytes of Drop items that expired, used their last download or were abandoned mid-upload. They are already unavailable; this frees the space. Schedule with: php src/Console.php drop-cleanup']};
+    var info={'age-ratings':['Library','Look up age ratings (NFO and TMDB) for films and shows so kids profiles can hide what’s above their limit.'],'smart-index':['Library','Gather genres, cast and resolution so smart collections can match on them.'],browse:['Browsing','Build the search index and show summaries together. Useful after importing a large library.'],search:['Browsing','Rebuild fast search suggestions without rescanning folders.'],views:['Browsing','Prepare cached library rows, collections and the live guide.'],scan:['Library','Discover files in configured folders. Does not download artwork.'],metadata:['Library','Fetch missing artwork and descriptions, then preserve sidecars. Network requests may take time.'],'game-metadata':['Library','Refresh game posters and descriptions using the current game matching rules.'],facts:['Library','Probe file codecs and durations and store show guides. Reads media files.'],collections:['Library','Match media to public collections.'],segments:['Playback','Match episode intro/credit timings and available movie credits.'],epg:['Live','Refresh the programme guide from configured sources.'],durations:['Live','Read missing Live media durations.'],downloads:['Downloads','Import completed downloads using the configured rules.'],'site-artwork':['Artwork','Create WebP copies of bundled theme posters and custom site uploads. Originals remain unchanged.'],'drop-cleanup':['Storage','Delete the stored bytes of Drop items that expired, used their last download or were abandoned mid-upload. They are already unavailable; this frees the space. Schedule with: php src/Console.php drop-cleanup']};
     var stalkerTask='stalker-catalogue';
     var showStalker=!!(state.home&&state.home.features&&state.home.features.live&&can('iptv_manage'));
     info[stalkerTask]=['Live','Save Live TV, Movies, Series and episodes from enabled Stalker connections for local browsing.'];
@@ -10055,7 +10057,7 @@ try {
     var prefs = u.prefs || {};
     var isAdmin = !!(u && u.role === 'admin');
     var groups = [
-      {title:'Your account',description:'Your identity, personal preferences and saved games.',items:[{id:'inbox',label:'Inbox',hint:'Messages, invitations and anything that needs you'},{id:'settings-home',label:'Settings overview',hint:'Find a setting or choose a task'},{id:'account',label:'Profile & security',hint:'Display name, avatar, password and sign out'},{id:'parental',label:'Parental controls',hint:'Kids profile, age limits and PIN'},{id:'appearance',label:'Appearance & motion',hint:'Themes, animation and reduced motion'},{id:'playback',label:'Playback & skipping',hint:'Autoplay, mini player, intros and credits'},{id:'home-preferences',label:'Home & spoilers',hint:'Start page, compact layout and unwatched episode details'},{id:'cloud-saves',label:'Cloud saves',hint:'Save slots, backups, uploads and sharing'}]},
+      {title:'Your account',description:'Your identity, personal preferences and saved games.',items:[{id:'inbox',label:'Inbox',hint:'Messages, invitations and anything that needs you'},{id:'settings-home',label:'Settings overview',hint:'Find a setting or choose a task'},{id:'about',label:'About & credits',hint:'Application version and data source attribution'},{id:'account',label:'Profile & security',hint:'Display name, avatar, password and sign out'},{id:'parental',label:'Parental controls',hint:'Kids profile, age limits and PIN'},{id:'appearance',label:'Appearance & motion',hint:'Themes, animation and reduced motion'},{id:'playback',label:'Playback & skipping',hint:'Autoplay, mini player, intros and credits'},{id:'home-preferences',label:'Home & spoilers',hint:'Start page, compact layout and unwatched episode details'},{id:'cloud-saves',label:'Cloud saves',hint:'Save slots, backups, uploads and sharing'}]},
       {title:'Library & metadata',description:'Connect folders, organise titles and correct missing information.',admin:true,items:[{id:'sections',label:'Libraries & folders',section:'Sources',hint:'Media types, paths and enabled libraries'},{id:'scan',label:'Scan for media',section:'Sources',hint:'Discover new or removed files'},{id:'ingest',label:'Import inbox',section:'Sources',hint:'Review incoming downloads before importing'},{id:'media',label:'Media manager',section:'Organise',hint:'Search and edit library records'},{id:'collections',label:'Collections',section:'Organise',hint:'Film sets and series groups'},{id:'library',label:'Find & rename',section:'Organise',hint:'Match names and organise files'},{id:'matching',label:'Metadata matching',section:'Metadata',hint:'Fix titles, posters and descriptions'},{id:'reports',label:'User reports',section:'Metadata',hint:'Review incorrect labels reported by users'}]},
       {title:'Artwork & design',description:'Site branding, bundled posters and library artwork.',admin:true,items:[{id:'site-artwork',label:'Site & theme posters',hint:'Replace default artwork and create smaller WebP images'},{id:'posters',label:'Library artwork',hint:'Fetch missing movie, show, season and game images'},{id:'artwork-integrity',label:'Repair missing images',hint:'Find broken records and missing files'},{id:'poster-optimise',label:'Optimise library images',hint:'Generate full, grid and search WebP variants'}]},
       {title:'Live broadcasting',description:'Build channels, schedule programmes and manage public streams.',admin:true,items:[{id:'live-studio',label:'PseudoTV Studio',section:'Relay',hint:'Schedule programmes, filler and advertising'},{id:'live-channels',label:'Relay channels',section:'Relay',hint:'Create channels and manage rotations'},{id:'live-library',label:'Live media library',section:'Relay',hint:'Import programmes and prepare durations'},{id:'live-playlists',label:'Rotation playlists',section:'Relay',hint:'Reusable channel programme rotations'},{id:'live-schedule',label:'Rotation rules',section:'Relay',hint:'Legacy rotation scheduling; Studio manages weekly slots'},{id:'live-xtream',label:'Xtream Codes',section:'Sources',hint:'Provider accounts, live TV, movies and series'},{id:'live-stalker',label:'Stalker portals',section:'Sources',hint:'Provider connections, live channels, movies and series'},{id:'live-iptv',label:'IPTV & guide matching',section:'Sources',hint:'Feeds, channel mapping and EPG'},{id:'live-radio',label:'Radio stations',section:'Sources',hint:'Add stations or browse the public directory'},{id:'live-station',label:'Station & outputs',section:'Outputs',hint:'Streams, guide exports and station configuration'}]},
@@ -10216,6 +10218,8 @@ try {
         h('div',{className:'settings-card feature-card'}, featureRows.concat([ h('div',{className:'feature-card-foot'},[saveFeatures]) ])),
         offlineSettingsCard()
       ];
+    } else if (sec === 'about') {
+      bodyKids = [h('h2',{text:'About & credits'}),h('p',{className:'muted',text:'Vaultcast · '+APP_VERSION}),h('section',{className:'settings-card stack tmdb-attribution'},[h('a',{href:'https://www.themoviedb.org',target:'_blank',rel:'noopener','aria-label':'TMDB website'},[h('img',{src:'https://www.themoviedb.org/assets/2/v4/logos/v2/blue_short-8e7b30f73a4020692ccca9c88bafe5dcb6f8a62a4c6bc55cd9ba82bb2cd95f6c.svg',alt:'TMDB',style:'width:180px;max-width:100%;height:auto'})]),h('p',{text:'This product uses the TMDB API but is not endorsed or certified by TMDB.'})])];
     } else if (sec === 'system') {
       bodyKids = [
         h('h2', { text: 'server & processes' }),
@@ -11118,7 +11122,7 @@ try {
       summary.textContent = 'Coverage ' + (t.pct != null ? t.pct : '?') + '% · '
         + (t.have||0) + ' with art / ' + (t.total||0) + ' titles · '
         + (t.missing||0) + ' still missing'
-        + (cov.omdb_configured ? '' : ' · OMDb key not set (movies use Wikipedia fallback)')
+        + (cov.tmdb_configured ? '' : ' · TMDB key not set (movies use Wikipedia fallback)')
         + ' · cache files ' + (cov.cache_files||0);
     }
     if (grid) {
@@ -11280,20 +11284,16 @@ try {
     var wrap = h('div', { className:'stack admin-stack posters-admin' });
     wrap.appendChild(h('div', { className:'settings-card stack' }, [
       h('h3', { className:'admin-section-title', text:'Remote posters' }),
-      h('p', { className:'muted', text:'Movies/Disney: OMDb (when key set) → Wikipedia. TV/Anime: TVMaze with cleaned-title + search fallback (respects Fix matching pins). Games: Libretro boxart (no API key), with Wikipedia descriptions matched to the same title and platform. Wikipedia also supplies artwork when Libretro has no match. Hard misses are deferred 7 days so Keep fetching can walk the whole library. Local poster.jpg / folder.jpg always wins; remote art is cached on the server.' }),
+      h('p', { className:'muted', text:'Movies/Disney: TMDB → Wikipedia fallback. TV/Anime: TVMaze episode schedules with TMDB show metadata and Wikipedia fallback (respects Fix matching pins). Games: Libretro boxart (no API key), with Wikipedia descriptions matched to the same title and platform. Wikipedia also supplies artwork when Libretro has no match. Hard misses are deferred 7 days so Keep fetching can walk the whole library. Local poster.jpg / folder.jpg always wins; remote art is cached on the server.' }),
       h('label', { className:'check-label' }, [ h('input', { id:'poster_en', type:'checkbox', checked: posters.enabled!==false }), ' Enable remote posters' ]),
       h('label', { className:'check-label' }, [ h('input', {id:'poster_libretro',type:'checkbox',checked:posters.libretro_enabled!==false}), ' Prefer Libretro game boxart (no API key required; Wikipedia fallback)' ]),
-      fieldEl('poster_provider','Provider', posters.provider||'omdb+tvmaze'),
-      fieldEl('poster_omdb','OMDb API key', posters.omdb_api_key||''),
-      fieldEl('poster_tmdb','TMDB API key (optional: Find collections)', posters.tmdb_api_key||''),
+      fieldEl('poster_tmdb','TMDB API key (metadata and collections)', posters.tmdb_api_key||''),
       fieldEl('poster_rate','Rate limit / sec', posters.rate_limit_per_sec||2, 'number'),
       h('p', {className:'muted',text:'Artwork cache: data/posters/ (managed by Vaultcast)'}),
       h('button', { className:'btn primary', text:'Save poster settings', onClick: function(){
         saveSettings({ posters: {
           enabled: $('#poster_en').checked,
           libretro_enabled: $('#poster_libretro').checked,
-          provider: $('#poster_provider').value,
-          omdb_api_key: ($('#poster_omdb').value||'').trim(),
           tmdb_api_key: ($('#poster_tmdb').value||'').trim(),
           rate_limit_per_sec: +$('#poster_rate').value
         }});
@@ -14345,7 +14345,6 @@ h('div', { className:'cv-find-bar' }, [
         show: hit.kind==='tv' ? hit.title : (it.show||''),
         year: hit.year,
         poster_url: hit.image || hit.poster_url || '',
-        omdb_id: hit.id && String(hit.id).indexOf('tt')===0 ? hit.id : (hit.omdb_id||''),
         plot: hit.summary || '',
         genres: hit.genres || [],
         rename: false

@@ -354,7 +354,7 @@ if (preg_match('#^/items/([a-f0-9]+)$#', $path, $m) && $method === 'GET') {
 }
 
 if (preg_match('#^/items/([a-f0-9]+)/synopsis$#', $path, $m) && $method === 'GET') {
-    // May hit OMDb/Wikipedia/TVMaze; the movie page calls this after painting so the UI stays instant.
+    // May hit TMDB/Wikipedia/TVMaze; the movie page calls this after painting so the UI stays instant.
     $detail = Catalogue::itemSynopsisFetch($m[1]);
     if (!$detail) json_error('Not found', 404);
     json_out($detail);

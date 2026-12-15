@@ -7,7 +7,7 @@ declare(strict_types=1);
  *
  * Targets: 'item:<id>' for films (and single files), 'show:<key>' for a whole TV / anime show.
  * Sources, strongest first: manual (set by an admin, never overwritten), nfo (Kodi-style sidecar),
- * omdb, tmdb. A row with source 'none' only records a failed lookup so the background task waits
+ * tmdb. A row with source 'none' only records a failed lookup so the background task waits
  * before trying again.
  */
 final class ContentRatings
@@ -163,8 +163,17 @@ final class ContentRatings
     {
         foreach ([(string)($it['imdb_id'] ?? ''), (string)((MetadataPins::get('movie_synopsis', (string)$it['id']) ?? [])['provider_id'] ?? '')] as $id) if (preg_match('/^tt\d{5,10}$/D', $id)) return $id;
         $cache = Posters::movieSynopsisCachePath((string)$it['id']);
-        if (is_file($cache)) { $j = json_decode((string)@file_get_contents($cache), true); if (is_array($j) && preg_match('/^omdb:(tt\d{5,10})$/D', (string)($j['source'] ?? ''), $m)) return $m[1]; }
         return '';
+    }
+
+    public static function tmdbMovieCertification(int $tmdbId): string
+    {
+        if($tmdbId<1)return '';$key=CollectionDiscovery::tmdbKey();if($key==='')return '';$q=[];$headers=[];
+        if(strlen($key)>60&&substr_count($key,'.')>=2)$headers[]='Authorization: Bearer '.$key;else$q['api_key']=$key;
+        $data=Posters::remoteJson('https://api.themoviedb.org/3/movie/'.$tmdbId.'/release_dates'.($q?'?'.http_build_query($q):''),$headers);
+        $best=['GB'=>'','US'=>'','any'=>''];
+        foreach((array)($data['results']??[]) as $row){$country=(string)($row['iso_3166_1']??'');foreach((array)($row['release_dates']??[]) as $date){$cert=trim((string)($date['certification']??''));if($cert==='')continue;if(isset($best[$country])&&$best[$country]==='')$best[$country]=$cert;if($best['any']==='')$best['any']=$cert;}}
+        return $best['GB']?:($best['US']?:$best['any']);
     }
 
     private static function tmdbCertification(string $imdb, bool $tv): string
@@ -201,7 +210,6 @@ final class ContentRatings
         foreach ($pdo->query('SELECT target,source,updated_at FROM vaultcast_content_ratings') as $r) {
             if ($r['source'] !== 'none' || (int)$r['updated_at'] > time() - 14 * 86400) $known[(string)$r['target']] = true;
         }
-        $omdb = Posters::omdbKey() !== '';
         $started = microtime(true);
         $remote = Posters::enabled();
         // Films first (one row per file), then shows (one row per show key).
@@ -222,9 +230,9 @@ final class ContentRatings
                     if ($raw === '' && $remote) {
                         Posters::beginRemoteBudget(6);
                         try {
-                            $imdb = self::imdbIdForMovie($it);
-                            if ($omdb) { $d = Posters::omdbById($imdb, (string)($it['title'] ?? ''), isset($it['year']) ? (int)$it['year'] : null); if ($d && self::normalise($d['Rated'] ?? '') > 0) { $raw = (string)$d['Rated']; $source = 'omdb'; } if ($imdb === '' && !empty($d['imdbID'])) $imdb = (string)$d['imdbID']; }
-                            if ($raw === '' && $imdb !== '') { $c = self::tmdbCertification($imdb, false); if (self::normalise($c) > 0) { $raw = $c; $source = 'tmdb'; } }
+                            $tmdbId=(int)($it['tmdb_id']??0);
+                            if($tmdbId<1){$meta=Posters::tmdbMovieLookup((string)($it['title']??''),isset($it['year'])?(int)$it['year']:null);$tmdbId=(int)($meta['id']??0);}
+                            if($tmdbId>0){$c=self::tmdbMovieCertification($tmdbId);if(self::normalise($c)>0){$raw=$c;$source='tmdb';}}
                         } finally { Posters::endRemoteBudget(); }
                     }
                     self::capture('item:' . $id, $raw, $source);
@@ -238,7 +246,6 @@ final class ContentRatings
                         if (preg_match('/^tt\d{5,10}$/D', $imdb)) {
                             Posters::beginRemoteBudget(6);
                             try {
-                                if ($omdb) { $d = Posters::omdbById($imdb, '', null); if ($d && self::normalise($d['Rated'] ?? '') > 0) { $raw = (string)$d['Rated']; $source = 'omdb'; } }
                                 if ($raw === '') { $c = self::tmdbCertification($imdb, true); if (self::normalise($c) > 0) { $raw = $c; $source = 'tmdb'; } }
                             } finally { Posters::endRemoteBudget(); }
                         }

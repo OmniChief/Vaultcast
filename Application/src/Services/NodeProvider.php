@@ -10,7 +10,7 @@ final class NodeProvider
         if (!$parts || ($parts['scheme'] ?? '') !== 'https'
             || isset($parts['user']) || isset($parts['pass']) || (isset($parts['port']) && $parts['port'] !== 443)) return null;
         $host = strtolower($parts['host'] ?? '');
-        if (!in_array($host, ['api.themoviedb.org','query.wikidata.org','api.tvmaze.com','www.omdbapi.com','en.wikipedia.org'], true)) return null;
+        if (!in_array($host, ['api.themoviedb.org','query.wikidata.org','api.tvmaze.com','en.wikipedia.org'], true)) return null;
         $requestHeaders = [];
         foreach ($headers as $header) {
             if (!preg_match('/^(Accept|Authorization|User-Agent):[ ]*([^\r\n]+)$/iD', $header, $match)) return null;
