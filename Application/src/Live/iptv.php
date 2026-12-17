@@ -957,6 +957,8 @@ function iptv_order_by_guide(array $channels): array {
             if ($key !== '' && ($ends[$key] ?? 0) > $now) { $ch['_listed'] = true; break; }
         }
         $ch['_priority'] = iptv_uk_lineup_priority($ch);
+        // Red Button feeds carry parallel temporary events and belong with variants.
+        $ch['_redButton'] = preg_match('/^BBC\s*Red\s*Button\s*\d+\b/i', (string)$ch['name']) ? 1 : 0;
         $ch['_blocked'] = stripos((string)$ch['name'], 'geo-blocked') !== false ? 1 : 0;
         $ch['_original'] = $i;
     }
@@ -971,17 +973,21 @@ function iptv_order_by_guide(array $channels): array {
     foreach ($channels as &$ch) {
         $duplicate = ($ch['_family'] !== '' && isset($families[$ch['_family']]))
             || ($ch['_nameKey'] !== '' && isset($names[$ch['_nameKey']]));
-        $ch['_groupOrder'] = $duplicate ? 2 : ($ch['_listed'] ? 0 : 1);
+        $ch['_groupOrder'] = ($duplicate || $ch['_redButton']) ? 2 : ($ch['_listed'] ? 0 : 1);
         if ($ch['_family'] !== '') $families[$ch['_family']] = true;
         if ($ch['_nameKey'] !== '') $names[$ch['_nameKey']] = true;
     }
     unset($ch);
     usort($channels, static function($a, $b) {
         return ($a['_groupOrder'] <=> $b['_groupOrder'])
+            ?: ($b['_redButton'] <=> $a['_redButton'])
             ?: (($a['_groupOrder'] === 2 ? 100 : $a['_priority']) <=> ($b['_groupOrder'] === 2 ? 100 : $b['_priority']))
             ?: strnatcasecmp($a['name'], $b['name']) ?: ($a['_original'] <=> $b['_original']);
     });
-    foreach ($channels as &$ch) unset($ch['_family'], $ch['_nameKey'], $ch['_listed'], $ch['_priority'], $ch['_blocked'], $ch['_original'], $ch['_groupOrder']);
+    foreach ($channels as &$ch) {
+        $ch['lineupGroup'] = ['guide','unlisted','duplicates'][$ch['_groupOrder']];
+        unset($ch['_family'], $ch['_nameKey'], $ch['_listed'], $ch['_priority'], $ch['_blocked'], $ch['_original'], $ch['_groupOrder'], $ch['_redButton']);
+    }
     unset($ch);
     return $channels;
 }

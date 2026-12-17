@@ -7521,6 +7521,18 @@ try {
     var hay = [ch.name, ch.number, ch.slogan, ch.section, nn.now && nn.now.title, nn.nxt && nn.nxt.title].join(' ').toLowerCase();
     return hay.indexOf(q) >= 0;
   }
+  function liveIptvGrid(channels){
+    if(!channels.some(function(c){return !!c.lineupGroup;}))
+      return h('div',{className:'live-grid'},channels.map(function(c){return liveCardEl(c);}));
+    var groups=[['guide','With programme guide'],['unlisted','Without guide'],['duplicates','Duplicates']];
+    return h('div',{className:'stack'},groups.map(function(group){
+      var items=channels.filter(function(c){return (c.lineupGroup||'unlisted')===group[0];});
+      return items.length?h('section',{className:'live-section'},[
+        h('h3',{text:group[1]}),
+        h('div',{className:'live-grid'},items.map(function(c){return liveCardEl(c);}))
+      ]):null;
+    }));
+  }
   function paintLive(){
     var root = $('#live-view');
     if (!root) return;
@@ -7547,7 +7559,7 @@ try {
     ]));
     if(tab==='now'||tab==='iptv')root.appendChild(h('section', { className:'live-section', id:'live-iptv' }, [
       h('div', { className:'row-head' }, [ h('h2', { text:'IPTV' }), h('span', { className:'meta', text:'Favourites from your M3U feeds \u00b7 ' + iptv.length }),tab==='now'?h('button',{className:'btn ghost row-more',text:'All IPTV channels',onClick:function(){goLiveTab('iptv');}}):null ]),
-      iptv.length ? (tab==='now'?liveStationRail(iptv.map(function(c){return liveCardEl(c,{compact:true});}),'IPTV channels'):h('div',{className:'live-grid'},iptv.map(function(c){return liveCardEl(c);})))
+      iptv.length ? (tab==='now'?liveStationRail(iptv.map(function(c){return liveCardEl(c,{compact:true});}),'IPTV channels'):liveIptvGrid(iptv))
         : emptyState(live.filter ? 'No IPTV channels match' : 'No IPTV favourites yet',
             live.filter ? '' : 'Browse your playlist feeds and add favourites in Live settings \u2192 IPTV.',
             live.filter ? null : [ h('button', { className:'btn', type:'button', text:'Open Live settings', onClick: function(){ openSettings('live-channels'); } }) ])

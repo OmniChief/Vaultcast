@@ -547,6 +547,7 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
             'iptvId' => $ch['id'],
             'tvgId' => $ch['tvgId'],
             'automaticLineup' => !empty($ch['automaticLineup']),
+            'lineupGroup' => $ch['lineupGroup'] ?? '',
             'kind' => 'iptv',
             'section' => 'IPTV',
             'number' => (int)$ch['number'],
