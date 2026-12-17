@@ -901,7 +901,7 @@ function iptv_update_meta($incoming) {
     return array('ok' => true, 'iptv' => stalker_public_state($state));
 }
 
-/** Order the main UK services first, then keep the remaining playlist order. */
+/** Give the main UK services priority within each guide group. */
 function iptv_uk_lineup_priority(array $channel): int {
     $name = trim((string)($channel['name'] ?? ''));
     $name = preg_replace('/\s*[\[(](?:\d+p|HD|SD|FHD|4K|UK|United Kingdom|Geo-blocked|Not 24\/7)[\])]/i', '', $name);
@@ -912,6 +912,78 @@ function iptv_uk_lineup_priority(array $channel): int {
     if (preg_match('/^Channel\s*4$/i', $name)) return 3;
     if (preg_match('/^(?:Channel\s*5|Five|5)$/i', $name)) return 4;
     return 100;
+}
+
+/** Small index of the last programme end time for each XMLTV channel ID. */
+function iptv_guide_coverage($programs = null): array {
+    $dir = STREAM_DATA . '/live/epg_cache';
+    $index = $dir . '/favourites.json';
+    $summary = $dir . '/coverage.json';
+    $signature = is_file($index) ? filemtime($index) . ':' . filesize($index) : '';
+    if ($programs === null) {
+        if ($signature === '') return [];
+        $saved = is_file($summary) ? json_decode((string)@file_get_contents($summary), true) : null;
+        if (is_array($saved) && ($saved['signature'] ?? null) === $signature) return $saved['ends'] ?? [];
+        $data = json_decode((string)@file_get_contents($index), true);
+        $programs = $data['programs'] ?? [];
+    }
+    $ends = [];
+    foreach ($programs as $id => $rows) {
+        foreach ($rows as $row) {
+            $end = (int)($row['endUnix'] ?? 0);
+            if ($end > ($ends[$id] ?? 0)) $ends[$id] = $end;
+        }
+    }
+    $temporary = $summary . '.' . bin2hex(random_bytes(4));
+    $encoded = json_encode(['signature' => $signature, 'ends' => $ends]);
+    if ($encoded !== false && @file_put_contents($temporary, $encoded, LOCK_EX) !== false) {
+        if (!@rename($temporary, $summary)) @unlink($temporary);
+    }
+    return $ends;
+}
+
+/** Group variants by their source ID, keeping the best listed service first. */
+function iptv_order_by_guide(array $channels): array {
+    $ends = iptv_guide_coverage();
+    $now = (int)round(microtime(true) * 1000);
+    foreach ($channels as $i => &$ch) {
+        $tvg = strtolower(trim((string)($ch['tvgId'] ?? '')));
+        $ch['_family'] = $tvg !== '' ? explode('@', $tvg, 2)[0] : '';
+        $name = preg_replace('/\s*[\[(](?:\d+p|HD|SD|FHD|4K|UK|United Kingdom|Geo-blocked|Not 24\/7)[\])]/i', '', (string)$ch['name']);
+        $name = preg_replace('/\s+(?:HD|SD|FHD|4K)$/i', '', trim($name));
+        $ch['_nameKey'] = strtolower(preg_replace('/[^\pL\pN]+/u', '', $name));
+        $ch['_listed'] = false;
+        foreach ([$ch['epgId'] ?? '', $ch['id'] ?? '', $ch['tvgId'] ?? ''] as $key) {
+            if ($key !== '' && ($ends[$key] ?? 0) > $now) { $ch['_listed'] = true; break; }
+        }
+        $ch['_priority'] = iptv_uk_lineup_priority($ch);
+        $ch['_blocked'] = stripos((string)$ch['name'], 'geo-blocked') !== false ? 1 : 0;
+        $ch['_original'] = $i;
+    }
+    unset($ch);
+    // Choose the representative before sorting duplicates to the end.
+    usort($channels, static function($a, $b) {
+        return ($b['_listed'] <=> $a['_listed']) ?: ($a['_blocked'] <=> $b['_blocked'])
+            ?: ($a['_priority'] <=> $b['_priority']) ?: strnatcasecmp($a['name'], $b['name'])
+            ?: ($a['_original'] <=> $b['_original']);
+    });
+    $families = $names = [];
+    foreach ($channels as &$ch) {
+        $duplicate = ($ch['_family'] !== '' && isset($families[$ch['_family']]))
+            || ($ch['_nameKey'] !== '' && isset($names[$ch['_nameKey']]));
+        $ch['_groupOrder'] = $duplicate ? 2 : ($ch['_listed'] ? 0 : 1);
+        if ($ch['_family'] !== '') $families[$ch['_family']] = true;
+        if ($ch['_nameKey'] !== '') $names[$ch['_nameKey']] = true;
+    }
+    unset($ch);
+    usort($channels, static function($a, $b) {
+        return ($a['_groupOrder'] <=> $b['_groupOrder'])
+            ?: (($a['_groupOrder'] === 2 ? 100 : $a['_priority']) <=> ($b['_groupOrder'] === 2 ? 100 : $b['_priority']))
+            ?: strnatcasecmp($a['name'], $b['name']) ?: ($a['_original'] <=> $b['_original']);
+    });
+    foreach ($channels as &$ch) unset($ch['_family'], $ch['_nameKey'], $ch['_listed'], $ch['_priority'], $ch['_blocked'], $ch['_original'], $ch['_groupOrder']);
+    unset($ch);
+    return $channels;
 }
 
 /** Load one explicitly selected playlist as a live lineup without saving each channel. */
@@ -994,12 +1066,7 @@ function iptv_lineup_channels($state = null) {
     foreach ($out as $i => $ch) if (!isset($used[$i])) $combined[] = $ch;
     $out = $combined;
     if (($state['lineupOrder'] ?? 'uk') === 'uk') {
-        foreach ($out as $i => &$ch) $ch['_lineupOrder'] = $i;
-        unset($ch);
-        usort($out, static function($a, $b) {
-            return (iptv_uk_lineup_priority($a) <=> iptv_uk_lineup_priority($b))
-                ?: ($a['_lineupOrder'] <=> $b['_lineupOrder']);
-        });
+        $out = iptv_order_by_guide($out);
     }
     foreach ($out as $i => &$ch) {
         unset($ch['_lineupOrder']);

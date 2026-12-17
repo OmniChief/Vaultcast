@@ -16995,7 +16995,7 @@ function viewCollectionDetail(){
         }))
       )]),
       h('label', {}, ['Channel order', h('select', { id: 'iptvLineupOrder' }, [
-        h('option', { value: 'uk', text: 'Traditional UK', selected: iptv.lineupOrder !== 'source' }),
+        h('option', { value: 'uk', text: 'Guide first, then unlisted and duplicates', selected: iptv.lineupOrder !== 'source' }),
         h('option', { value: 'source', text: 'Playlist order', selected: iptv.lineupOrder === 'source' })
       ])]),
       h('button', { className: 'btn primary', type: 'button', text: 'Save live lineup', onClick: function(){

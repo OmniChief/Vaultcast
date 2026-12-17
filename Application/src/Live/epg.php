@@ -455,6 +455,8 @@ function epg_refresh_locked($force) {
         @unlink($tempPath);
         throw new RuntimeException('Could not save the refreshed guide.');
     }
+    clearstatcache(true, $indexPath);
+    iptv_guide_coverage($slim);
     \Vaultcast\Repository::putDocument('live_epg_revision',['at'=>microtime(true)]);
     return array(
         'ok' => true,
