@@ -970,11 +970,32 @@ function iptv_traditional_rank(array $channel): int {
     return 100;
 }
 
+/** Identify UK regional opt-outs when a national version is also present. */
+function iptv_uk_regional_base(array $channel): array {
+    if (iptv_channel_country($channel) !== 'GB') return ['', ''];
+    $name = preg_replace('/\s*[\[(](?:\d+p|HD|SD|FHD|4K|HEVC|UK|United Kingdom|Geo-blocked|Not 24\/7)[\])]/i', '', (string)($channel['name'] ?? ''));
+    $name = trim(preg_replace('/\s+(?:HD|SD|FHD|4K)$/i', '', trim($name)));
+    if (!preg_match('/^(BBC One|BBC Two|ITV 1)(?:\s+(.+))?$/i', $name, $m)) return ['', ''];
+    $suffix = trim($m[2] ?? '');
+    if ($suffix === '') return [strtolower($m[1]), 'national'];
+    if (preg_match('/^(?:East(?: Midlands)?|London|North(?: East(?: & Cumbria)?| West|ern Ireland)?|South(?: East| West)?|West(?: Midlands)?|Yorkshire(?: & Lincolnshire)?|Scotland|Wales|Northern Ireland|Channel Islands|Oxford|Cambridge|East Yorkshire(?: & Lincolnshire)?|Yorkshire and Lincolnshire|North East and Cumbria)$/i', $suffix)) {
+        return [strtolower($m[1]), 'regional'];
+    }
+    return ['', ''];
+}
+
 /** Group variants by station and country, keeping preferred services first. */
 function iptv_order_by_guide(array $channels): array {
     $ends = iptv_guide_coverage();
     $now = (int)round(microtime(true) * 1000);
+    $national = [];
+    foreach ($channels as $channel) {
+        [$base, $type] = iptv_uk_regional_base($channel);
+        if ($type === 'national') $national[$base] = true;
+    }
     foreach ($channels as $i => &$ch) {
+        [$base, $type] = iptv_uk_regional_base($ch);
+        $ch['_regional'] = $type === 'regional' && isset($national[$base]);
         $tvg = strtolower(trim((string)($ch['tvgId'] ?? '')));
         $country = iptv_channel_country($ch);
         $parts = explode('@', $tvg, 2);
@@ -999,7 +1020,7 @@ function iptv_order_by_guide(array $channels): array {
     unset($ch);
     // Choose the representative before sorting duplicates to the end.
     usort($channels, static function($a, $b) {
-        return ($a['_priority'] <=> $b['_priority']) ?: ($b['_listed'] <=> $a['_listed'])
+        return ($a['_regional'] <=> $b['_regional']) ?: ($a['_priority'] <=> $b['_priority']) ?: ($b['_listed'] <=> $a['_listed'])
             ?: ($a['_blocked'] <=> $b['_blocked']) ?: ($a['_countrySource'] <=> $b['_countrySource'])
             ?: strnatcasecmp($a['name'], $b['name'])
             ?: ($a['_original'] <=> $b['_original']);
@@ -1009,7 +1030,7 @@ function iptv_order_by_guide(array $channels): array {
         $duplicate = ($ch['_urlKey'] !== '' && isset($urls[$ch['_urlKey']]))
             || ($ch['_family'] !== '' && isset($families[$ch['_family']]))
             || ($ch['_nameKey'] !== '' && isset($names[$ch['_nameKey']]));
-        $ch['_groupOrder'] = ($duplicate || $ch['_redButton']) ? 2 : ($ch['_listed'] ? 0 : 1);
+        $ch['_groupOrder'] = ($duplicate || $ch['_redButton'] || $ch['_regional']) ? 2 : ($ch['_listed'] ? 0 : 1);
         if ($ch['_urlKey'] !== '') $urls[$ch['_urlKey']] = true;
         if ($ch['_family'] !== '') $families[$ch['_family']] = true;
         if ($ch['_nameKey'] !== '') $names[$ch['_nameKey']] = true;
@@ -1022,7 +1043,7 @@ function iptv_order_by_guide(array $channels): array {
     });
     foreach ($channels as &$ch) {
         $ch['lineupGroup'] = ['guide','unlisted','duplicates'][$ch['_groupOrder']];
-        unset($ch['_urlKey'], $ch['_family'], $ch['_nameKey'], $ch['_listed'], $ch['_priority'], $ch['_blocked'], $ch['_original'], $ch['_groupOrder'], $ch['_redButton'], $ch['_countrySource']);
+        unset($ch['_regional'], $ch['_urlKey'], $ch['_family'], $ch['_nameKey'], $ch['_listed'], $ch['_priority'], $ch['_blocked'], $ch['_original'], $ch['_groupOrder'], $ch['_redButton'], $ch['_countrySource']);
     }
     unset($ch);
     return $channels;
