@@ -3,6 +3,7 @@
 const { randomBytes, createHmac } = require('crypto');
 const { mkdir, open } = require('fs').promises;
 const { join } = require('path');
+const { isIP } = require('net');
 const { pipeline } = require('stream/promises');
 const { createGunzip, createInflate, createBrotliDecompress } = require('zlib');
 const { lockFile } = require('../Workers/file-lock');
@@ -56,10 +57,25 @@ async function changeSession(base, change) {
 async function upstream(address, { signal, jar, range }) {
   let url = mediaUrl(address);
   for (let redirects = 0; redirects < 6; redirects++) {
-    const [ip] = await publicAddresses(url);
-    signal.throwIfAborted();
-    const res = await providerResponse({ ip, ua: 'Vaultcast', purpose: jar ? 'media' : 'metadata',
-      xtream: true, cookies: jar?.cookieHeader(url), range }, url, 'GET', signal);
+    let ips;
+    try { ips = await publicAddresses(url); }
+    catch {
+      throw fail(502, 'Could not resolve a permitted public provider address. Check the server URL and DNS.');
+    }
+    // A provider can publish several addresses even when this server has no IPv6 route.
+    ips.sort((a, b) => isIP(a) - isIP(b));
+    let res;
+    for (const ip of ips.slice(0, 4)) {
+      if (signal.aborted) break;
+      try {
+        res = await providerResponse({ ip, ua: 'Vaultcast', purpose: jar ? 'media' : 'metadata',
+          xtream: true, cookies: jar?.cookieHeader(url), range }, url, 'GET', signal);
+        break;
+      } catch {
+        if (signal.aborted) break;
+      }
+    }
+    if (!res) throw fail(502, 'Could not reach the provider. Check its server address, port and availability.');
     try {
       if (jar && res.headers['set-cookie']) await jar.acceptCookies(url, res.headers);
       if (!(res.statusCode >= 300 && res.statusCode < 400 && res.headers.location)) return { res, url };
@@ -83,7 +99,9 @@ async function api(root, feed, action, params, refresh, signal) {
   const { res } = await upstream(feed.url.replace(/\/$/, '') + '/player_api.php?' + query, { signal });
   try {
     if (res.statusCode !== 200) throw fail(502, 'Provider API returned HTTP ' + res.statusCode + '.');
-    const data = JSON.parse((await providerBody(res, 32 * 1024 * 1024)).toString('utf8'));
+    let data;
+    try { data = JSON.parse((await providerBody(res, 32 * 1024 * 1024)).toString('utf8')); }
+    catch { throw fail(502, 'Provider returned an unreadable catalogue. Check the server URL and try again.'); }
     if (!data || typeof data !== 'object') throw fail(502, 'Provider returned an invalid catalogue.');
     if (data.user_info && Number(data.user_info.auth) !== 1) throw fail(502, 'Provider rejected the saved account.');
     if (action) await cache(root, key, data, 300).catch(() => {});
