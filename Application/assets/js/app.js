@@ -7925,8 +7925,46 @@ try {
     Loader.prototype.getResponseHeader=function(name){return this.inner.getResponseHeader?this.inner.getResponseHeader(name):null;};
     return Loader;
   }
+  var dashLoading=null;
+  function loadDash(){
+    if(window.dashjs)return Promise.resolve(window.dashjs);
+    if(!dashLoading)dashLoading=new Promise(function(resolve,reject){
+      var script=document.createElement('script');script.src=window.VaultcastDependencies.dash;
+      script.onload=function(){if(window.dashjs)resolve(window.dashjs);else{dashLoading=null;reject(new Error('DASH decoder unavailable.'));}};
+      script.onerror=function(){dashLoading=null;script.remove();reject(new Error('Could not load DASH decoder.'));};
+      document.head.appendChild(script);
+    });
+    return dashLoading;
+  }
+  function attachDashStream(video,source,options,current){
+    var url=source.url,direct=source.delivery==='direct';
+    video._stalkerDelivery=direct?'direct':'relay';
+    function proxied(target){
+      if(!/^https?:\/\//i.test(target))return target;
+      var proxy=LIVE_API+'iptv_hls?u='+encodeURIComponent(target)+'&jar='+encodeURIComponent(options.jar||hlsJar());
+      if(source.userAgent)proxy+='&ua='+encodeURIComponent(source.userAgent);
+      if(source.referrer)proxy+='&ref='+encodeURIComponent(source.referrer);
+      return proxy;
+    }
+    return loadDash().then(function(dash){
+      if(!current())return;
+      var player=dash.MediaPlayer().create();
+      if(!direct)player.extend('RequestModifier',function(){return {
+        modifyRequestURL:proxied,modifyRequestHeader:function(xhr){return xhr;}
+      };},true);
+      var disposed=false;
+      options.stream({destroy:function(){if(!disposed){disposed=true;player.reset();}}});
+      player.on(dash.MediaPlayer.events.STREAM_INITIALIZED,function(){if(current()&&!disposed)options.play();});
+      player.on(dash.MediaPlayer.events.PLAYBACK_ERROR,function(e){
+        if(current()&&!disposed)options.error('DASH playback failed. The provider may be unavailable or the codec unsupported.');
+      });
+      if(options.note)options.note(direct?'DASH · direct playback':'DASH · Vaultcast relay');
+      player.initialize(video,url,false);
+    }).catch(function(error){if(current())options.error(error.message||'DASH playback failed.');});
+  }
   function attachIptvStream(video,source,options){
     var current=options.current||function(){return true;},url=source.url;
+    if(source.format==='dash'||/\.mpd(?:[?#]|$)/i.test(url))return attachDashStream(video,source,options,current);
     if(source.delivery==='direct'){
       video._stalkerDelivery='direct';
       if(options.note)options.note('DirectPlay · provider to device, no NAS relay');

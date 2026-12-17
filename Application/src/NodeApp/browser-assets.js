@@ -29,7 +29,7 @@ function shellConfig(settings, installed, base) {
   };
   for (const [key, name] of Object.entries({
     stalkerVod: 'stalker-vod', stalkerCountries: 'stalker-countries', stalkerStream: 'stalker-stream',
-    mpegts: 'mpegts-1-7-3', stalkerAc3: 'stalker-ac3', stalkerAc3Worker: 'stalker-ac3-worker',
+    dash: 'dash-4-7-4', mpegts: 'mpegts-1-7-3', stalkerAc3: 'stalker-ac3', stalkerAc3Worker: 'stalker-ac3-worker',
   })) dependencies[key] = base + 'assets/js/' + name + '.js';
   const publicBase = String(settings.public_base_url ?? '').trim();
   return {

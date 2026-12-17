@@ -59,6 +59,32 @@ function live_bridge_record_playlist_hosts(string $body): void {
     }
 }
 
+// DASH manifests may reference a different CDN for their segments.
+function live_bridge_record_dash_hosts(string $body, string $original, string $final): void {
+    $hosts = [];
+    $add = static function(string $url) use (&$hosts) {
+        $host = strtolower((string)parse_url($url, PHP_URL_HOST));
+        if ($host !== '' && !preg_match('/[\r\n\x00]/', $host) && !live_bridge_host_blocked($host)) $hosts[$host] = true;
+    };
+    $add($original); $add($final);
+    if (class_exists('DOMDocument')) {
+        $doc = new DOMDocument();
+        if (@$doc->loadXML($body, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
+            $xp = new DOMXPath($doc);
+            foreach ($xp->query('//*[local-name()="BaseURL" or local-name()="Location"]') as $node)
+                $add(iptv_hls_resolve_uri($final, trim($node->textContent)));
+            foreach ($xp->query('//@media | //@initialization | //@sourceURL') as $attr)
+                if (preg_match('#^https?://#i', $attr->value)) $add($attr->value);
+        }
+    }
+    $file = live_bridge_allow_file((string)($_GET['jar'] ?? ''));
+    if ($hosts) {
+        @mkdir(dirname($file), 0700, true);
+        if (!is_file($file) || filesize($file) < 65536)
+            @file_put_contents($file, implode("\n", array_keys($hosts)) . "\n", FILE_APPEND | LOCK_EX);
+    }
+}
+
 function live_bridge_lineup_hosts(): array {
     require_once STREAM_ROOT . '/src/Live/iptv.php';
     $hosts = [];
@@ -328,10 +354,11 @@ if ($__liveAction !== null) {
         $host = strtolower((string) parse_url($u, PHP_URL_HOST));
         if ($host === '' || live_bridge_host_blocked($host)) live_bridge_deny(403, 'Upstream not allowed');
         $allowFile = live_bridge_allow_file((string)($_GET['jar'] ?? ''));
-        $allowed = live_bridge_lineup_hosts();
+        $allowed = [];
         if (is_file($allowFile) && (strpos((string)($_GET['jar']??''),'pv')!==0 || filemtime($allowFile)>time()-1800)) {
             foreach ((array) @file($allowFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $h) $allowed[trim((string)$h)] = true;
         }
+        if (empty($allowed[$host])) $allowed += live_bridge_lineup_hosts();
         if (empty($allowed[$host])) live_bridge_deny(403, 'Host is not in the IPTV lineup');
     }
 

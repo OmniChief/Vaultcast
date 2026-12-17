@@ -24,6 +24,7 @@ final class PlayerAssets {
             'stalkerVod' => AssetDelivery::url($appBase, 'assets/js/stalker-vod.js', substr(hash_file('sha256',dirname(__DIR__,2).'/assets/js/stalker-vod.js'),0,16)),
             'stalkerCountries' => AssetDelivery::url($appBase, 'assets/js/stalker-countries.js', substr(hash_file('sha256',dirname(__DIR__,2).'/assets/js/stalker-countries.js'),0,16)),
             'stalkerStream' => AssetDelivery::url($appBase, 'assets/js/stalker-stream.js', substr(hash_file('sha256',dirname(__DIR__,2).'/assets/js/stalker-stream.js'),0,16)),
+            'dash' => AssetDelivery::url($appBase, 'assets/js/dash-4-7-4.js', substr(hash_file('sha256',dirname(__DIR__,2).'/assets/js/dash-4-7-4.js'),0,16)),
             'mpegts' => AssetDelivery::url($appBase, 'assets/js/mpegts-1-7-3.js', substr(hash_file('sha256',dirname(__DIR__,2).'/assets/js/mpegts-1-7-3.js'),0,16)),
             'stalkerAc3' => AssetDelivery::url($appBase, 'assets/js/stalker-ac3.js', substr(hash_file('sha256',dirname(__DIR__,2).'/assets/js/stalker-ac3.js'),0,16)),
             'stalkerAc3Worker' => AssetDelivery::url($appBase, 'assets/js/stalker-ac3-worker.js', substr(hash_file('sha256',dirname(__DIR__,2).'/assets/js/stalker-ac3-worker.js'),0,16)),

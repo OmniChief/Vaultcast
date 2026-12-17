@@ -233,7 +233,11 @@ function iptv_hls_proxy_request(bool $stalkerEpisode = false) {
             if ($mode === null) {
                 $final = (string)curl_getinfo($handle, CURLINFO_EFFECTIVE_URL);
                 $prefix = ltrim(substr($body, 0, 4096));
-                if (preg_match('/\.m3u8(\?|$)/i', $final)
+                if (preg_match('/\.mpd(?:\?|$)/i', $final)
+                    || stripos($responseHeaders['content-type'] ?? '', 'dash+xml') !== false
+                    || preg_match('/<(?:\w+:)?MPD(?:\s|>)/i', $prefix)) {
+                    $mode = 'dash';
+                } elseif (preg_match('/\.m3u8(\?|$)/i', $final)
                     || preg_match('/mpegurl|m3u8/i', $responseHeaders['content-type'] ?? '')
                     || strpos($prefix, '#EXTM3U') === 0) {
                     $mode = 'playlist';
@@ -299,6 +303,13 @@ function iptv_hls_proxy_request(bool $stalkerEpisode = false) {
     header('Cache-Control: no-store');
     if (class_exists('Cors')) Cors::media(); else header('Access-Control-Allow-Origin: *');
 
+    if ($mode === 'dash') {
+        if (function_exists('live_bridge_record_dash_hosts')) live_bridge_record_dash_hosts($body, $url, $final ?: $url);
+        header('Content-Type: application/dash+xml');
+        http_response_code(200);
+        if (!$head) echo $body;
+        exit;
+    }
     if ($isPlaylist) {
         $rewritten = iptv_hls_rewrite_playlist(
             $body,
