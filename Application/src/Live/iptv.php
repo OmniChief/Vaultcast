@@ -14,7 +14,10 @@ function iptv_cache_dir() {
 /** Sources shipped with a fresh install. Seeded once (see iptv_seed_defaults); a removed default stays removed. */
 const IPTV_DEFAULT_FEED_URL = 'https://iptv-org.github.io/iptv/index.m3u';
 function iptv_default_feeds() {
-    return array(array('id' => 'iptv-org', 'name' => 'iptv-org (free public channels)', 'url' => IPTV_DEFAULT_FEED_URL, 'enabled' => true, 'preinstalled' => true));
+    return array(
+        array('id' => 'iptv-org', 'name' => 'iptv-org (free public channels)', 'url' => IPTV_DEFAULT_FEED_URL, 'enabled' => true, 'preinstalled' => true),
+        array('id' => 'iptv-org-uk', 'name' => 'iptv-org United Kingdom', 'url' => 'https://iptv-org.github.io/iptv/countries/uk.m3u', 'enabled' => true, 'preinstalled' => true),
+    );
 }
 
 /**
@@ -44,6 +47,8 @@ function iptv_default_state() {
         'epgUrls' => array(),
         'defaultCountry' => 'uk',
         'activeFeedId' => 'iptv-org',
+        'lineupFeedId' => '',
+        'lineupOrder' => 'uk',
         'feeds' => array(),
         'seededDefaults' => array(),
         'channels' => array(),
@@ -130,6 +135,11 @@ function iptv_migrate_state($state) {
         $state['feeds'] = $norm;
     }
     $state = iptv_seed_defaults($state);
+    if (!isset($state['lineupFeedId'])) $state['lineupFeedId'] = '';
+    if (!isset($state['lineupOrder']) || !in_array($state['lineupOrder'], ['uk','source'], true)) $state['lineupOrder'] = 'uk';
+    if ($state['lineupFeedId'] !== '' && !array_filter($state['feeds'], static function($feed) use ($state) {
+        return $feed['id'] === $state['lineupFeedId'] && ($feed['type'] ?? '') !== 'stalker';
+    })) $state['lineupFeedId'] = '';
     if (!isset($state['activeFeedId']) || $state['activeFeedId'] === '') {
         $state['activeFeedId'] = isset($state['feeds'][0]) ? $state['feeds'][0]['id'] : 'all';
     }
@@ -815,6 +825,7 @@ function iptv_remove_channel($id) {
 function iptv_update_meta($incoming) {
     $state = iptv_load();
     $oldFeeds=$state['feeds'];
+    $oldGuideSettings = [$state['lineupFeedId'], $state['epgUrls']];
     if (isset($incoming['epgUrls']) && is_array($incoming['epgUrls'])) {
         $urls = array();
         foreach ($incoming['epgUrls'] as $u) {
@@ -864,6 +875,16 @@ function iptv_update_meta($incoming) {
         }
         $state['activeFeedId'] = $aid;
     }
+    if (isset($incoming['lineupFeedId'])) {
+        $id = trim((string)$incoming['lineupFeedId']);
+        $feed = $id !== '' ? iptv_feed_by_id($state, $id) : null;
+        if ($id !== '' && (!$feed || ($feed['type'] ?? '') === 'stalker')) throw new InvalidArgumentException('Select an M3U feed for the live lineup.');
+        $state['lineupFeedId'] = $id;
+    }
+    if (isset($incoming['lineupOrder'])) {
+        if (!in_array($incoming['lineupOrder'], ['uk','source'], true)) throw new InvalidArgumentException('Invalid lineup order.');
+        $state['lineupOrder'] = $incoming['lineupOrder'];
+    }
     if (isset($incoming['channels']) && is_array($incoming['channels'])) {
         $norm = array();
         foreach ($incoming['channels'] as $c) {
@@ -872,8 +893,60 @@ function iptv_update_meta($incoming) {
         $state['channels'] = $norm;
     }
     iptv_save($state);
+    if ($oldGuideSettings !== [$state['lineupFeedId'], $state['epgUrls']]) {
+        try { LiveGuideCache::queueEpg(true); }
+        catch (Throwable $error) { error_log('Could not queue IPTV guide refresh.'); }
+    }
     if(isset($incoming['feeds']))StalkerCatalogues::connectionsChanged($oldFeeds,$state['feeds']);
     return array('ok' => true, 'iptv' => stalker_public_state($state));
+}
+
+/** Order the main UK services first, then keep the remaining playlist order. */
+function iptv_uk_lineup_priority(array $channel): int {
+    $name = trim((string)($channel['name'] ?? ''));
+    $name = preg_replace('/\s*[\[(](?:\d+p|HD|SD|FHD|4K|UK|United Kingdom|Geo-blocked|Not 24\/7)[\])]/i', '', $name);
+    $name = trim(preg_replace('/\s+(?:HD|SD|FHD|4K)$/i', '', trim($name)));
+    if (preg_match('/^BBC\s*(?:One|1)(?:\s+London)?$/i', $name)) return 0;
+    if (preg_match('/^BBC\s*(?:Two|2)$/i', $name)) return 1;
+    if (preg_match('/^ITV\s*1(?:\s+London)?$/i', $name)) return 2;
+    if (preg_match('/^Channel\s*4$/i', $name)) return 3;
+    if (preg_match('/^(?:Channel\s*5|Five|5)$/i', $name)) return 4;
+    return 100;
+}
+
+/** Load one explicitly selected playlist as a live lineup without saving each channel. */
+function iptv_automatic_lineup($state): array {
+    $id = (string)($state['lineupFeedId'] ?? '');
+    if ($id === '') return [];
+    $feed = iptv_feed_by_id($state, $id);
+    if (!$feed || empty($feed['enabled']) || ($feed['type'] ?? '') === 'stalker') return [];
+    static $cache = [];
+    $key = $id . ':' . sha1($feed['url']);
+    if (isset($cache[$key])) return $cache[$key];
+    try {
+        $index = iptv_feed_index($feed);
+    } catch (Throwable $error) {
+        // Continue using the last successful download while the source is offline.
+        $path = iptv_cache_path_feed($id) . '.index.json';
+        $index = is_file($path) ? json_decode((string)@file_get_contents($path), true) : [];
+        error_log('Automatic IPTV lineup refresh failed for feed ' . $id);
+    }
+    $out = [];
+    $seen = [];
+    foreach (($index['channels'] ?? []) as $ch) {
+        $url = (string)($ch['url'] ?? '');
+        if (!preg_match('#^https?://#i', $url)) continue;
+        $identity = (string)($ch['tvgId'] ?? '');
+        if ($identity === '') $identity = $url;
+        if (isset($seen[$identity])) continue;
+        $seen[$identity] = true;
+        $ch['id'] = 'feed-' . substr(sha1($id . "\0" . $identity), 0, 24);
+        $ch['sourceFeedId'] = $id;
+        $ch['automaticLineup'] = true;
+        $ch['kind'] = 'iptv';
+        $out[] = $ch;
+    }
+    return $cache[$key] = $out;
 }
 
 function iptv_lineup_channels($state = null) {
@@ -900,6 +973,39 @@ function iptv_lineup_channels($state = null) {
         );
         $n++;
     }
+    $automatic = iptv_automatic_lineup($state);
+    if (!$automatic) return $out;
+    $byTvg = $byUrl = $used = [];
+    foreach ($out as $i => $ch) {
+        if (!empty($ch['tvgId'])) $byTvg[$ch['tvgId']] = $i;
+        if (!empty($ch['url'])) $byUrl[$ch['url']] = $i;
+    }
+    $combined = [];
+    foreach ($automatic as $ch) {
+        $existing = $byTvg[$ch['tvgId'] ?? ''] ?? $byUrl[$ch['url']] ?? null;
+        if ($existing !== null) {
+            if (isset($used[$existing])) continue;
+            $used[$existing] = true;
+            $combined[] = $out[$existing];
+        } else {
+            $combined[] = $ch;
+        }
+    }
+    foreach ($out as $i => $ch) if (!isset($used[$i])) $combined[] = $ch;
+    $out = $combined;
+    if (($state['lineupOrder'] ?? 'uk') === 'uk') {
+        foreach ($out as $i => &$ch) $ch['_lineupOrder'] = $i;
+        unset($ch);
+        usort($out, static function($a, $b) {
+            return (iptv_uk_lineup_priority($a) <=> iptv_uk_lineup_priority($b))
+                ?: ($a['_lineupOrder'] <=> $b['_lineupOrder']);
+        });
+    }
+    foreach ($out as $i => &$ch) {
+        unset($ch['_lineupOrder']);
+        $ch['number'] = $start + $i;
+    }
+    unset($ch);
     return $out;
 }
 

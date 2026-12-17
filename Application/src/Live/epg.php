@@ -55,7 +55,7 @@ function epg_channel_aliases($tvgId, $id) {
 
 function epg_wanted_ids($iptvState) {
     $wanted = array();
-    foreach ($iptvState['channels'] as $ch) {
+    foreach (array_merge($iptvState['channels'], iptv_automatic_lineup($iptvState)) as $ch) {
         foreach (epg_channel_aliases(!empty($ch['epgId']) ? $ch['epgId'] : ($ch['tvgId'] ?? ''), $ch['id']) as $a) {
             $wanted[$a] = true;
         }
@@ -409,7 +409,7 @@ function epg_refresh_locked($force) {
         catch (RuntimeException $e) { $errors[] = ['url'=>$feed['url'],'error'=>$e->getMessage()];$failedPortalFeeds[$feed['id']]=true; }
     }
     $previousPortalGuide = $failedPortalFeeds ? epg_load_iptv_index() : [];
-    foreach ($iptv['channels'] as $ch) {
+    foreach (array_merge($iptv['channels'], iptv_automatic_lineup($iptv)) as $ch) {
         $list = epg_pick_for_channel($programsById, $ch);
         if (empty($ch['epgId']) && isset($portalPrograms[$ch['id']])) $list = $portalPrograms[$ch['id']];
         if (!$list && isset($failedPortalFeeds[$ch['sourceFeedId'] ?? ''])) $list = $previousPortalGuide['programs'][$ch['id']] ?? [];
@@ -544,6 +544,7 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
             'id' => 'iptv:' . $ch['id'],
             'iptvId' => $ch['id'],
             'tvgId' => $ch['tvgId'],
+            'automaticLineup' => !empty($ch['automaticLineup']),
             'kind' => 'iptv',
             'section' => 'IPTV',
             'number' => (int)$ch['number'],

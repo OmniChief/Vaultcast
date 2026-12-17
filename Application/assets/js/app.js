@@ -6262,7 +6262,7 @@ try {
   }
   function paintChannelInformation(ch){
     var host=document.getElementById('live-channel-information');if(!host)return;
-    var nn=progNowAndNext(ch),copy=h('div',{className:'live-channel-copy'},[h('span',{className:'eyebrow',text:ch.provider==='stalker'?'Stalker':ch.kind==='iptv'?'IPTV':'Relay'}),h('h1',{text:ch.name}),h('p',{className:'muted',text:ch.slogan||'Live television'}),h('h2',{text:nn.now?nn.now.title:'On air'}),nn.now&&nn.now.subtitle?h('p',{text:nn.now.subtitle}):null,h('div',{className:'row-actions'},[shareButton(function(){return liveChannelPath(ch.id);},'Copy channel link'),can('iptv_manage')&&ch.kind==='iptv'&&ch.provider!=='stalker'?h('button',{className:'btn',text:'Match programme guide',onClick:function(){matchChannelEpg(ch.iptvId||ch.id.replace(/^iptv:/,''));}}):null])]);
+    var nn=progNowAndNext(ch),copy=h('div',{className:'live-channel-copy'},[h('span',{className:'eyebrow',text:ch.provider==='stalker'?'Stalker':ch.kind==='iptv'?'IPTV':'Relay'}),h('h1',{text:ch.name}),h('p',{className:'muted',text:ch.slogan||'Live television'}),h('h2',{text:nn.now?nn.now.title:'On air'}),nn.now&&nn.now.subtitle?h('p',{text:nn.now.subtitle}):null,h('div',{className:'row-actions'},[shareButton(function(){return liveChannelPath(ch.id);},'Copy channel link'),can('iptv_manage')&&ch.kind==='iptv'&&ch.provider!=='stalker'&&!ch.automaticLineup?h('button',{className:'btn',text:'Match programme guide',onClick:function(){matchChannelEpg(ch.iptvId||ch.id.replace(/^iptv:/,''));}}):null])]);
     host.replaceChildren(h('div',{className:'live-channel-summary'},[h('div',{className:'live-channel-art'},[chanLogoEl(ch)]),copy]),h('section',{className:'live-channel-guide'},[h('h2',{text:'On this channel'}),guideEl([ch])]));
   }
   function matchChannelEpg(id){
@@ -16983,6 +16983,31 @@ function viewCollectionDetail(){
           }})
         ])
       ])
+    ]));
+
+    // A whole playlist can appear in Live without saving each channel as a favourite.
+    host.appendChild(h('div', { className: 'settings-card stack' }, [
+      h('h3', { text: 'Live playlist lineup' }),
+      h('p', { className: 'muted', text: 'Show every channel from one M3U feed in Live automatically. Add your EPG Relay XMLTV link below for programme listings.' }),
+      h('label', {}, ['Playlist in Live', h('select', { id: 'iptvLineupFeed' },
+        [h('option', { value: '', text: 'Favourites only', selected: !iptv.lineupFeedId })].concat(feeds.filter(function(f){ return f.enabled !== false; }).map(function(f){
+          return h('option', { value: f.id, text: f.name || f.id, selected: iptv.lineupFeedId === f.id });
+        }))
+      )]),
+      h('label', {}, ['Channel order', h('select', { id: 'iptvLineupOrder' }, [
+        h('option', { value: 'uk', text: 'Traditional UK', selected: iptv.lineupOrder !== 'source' }),
+        h('option', { value: 'source', text: 'Playlist order', selected: iptv.lineupOrder === 'source' })
+      ])]),
+      h('button', { className: 'btn primary', type: 'button', text: 'Save live lineup', onClick: function(){
+        var feed = ($('#iptvLineupFeed') || {}).value || '';
+        var order = ($('#iptvLineupOrder') || {}).value || 'uk';
+        liveApiPost('iptv_save', { lineupFeedId: feed, lineupOrder: order }).then(function(res){
+          if (!res.ok || !res.body || !res.body.ok) { liveSetMsg((res.body && res.body.error) || 'Save failed', true); return; }
+          liveSet.iptv = res.body.iptv;
+          liveSetMsg('Live playlist lineup saved.');
+          paintLiveIptv(host);
+        }).catch(function(error){ liveSetMsg(error.message || 'Save failed', true); });
+      } })
     ]));
 
     // Favourites
