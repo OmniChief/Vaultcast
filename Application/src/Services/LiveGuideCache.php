@@ -8,15 +8,15 @@ final class LiveGuideCache
     {
         $hours = max(1, min(48, $hours));
         $revision = [];
-        foreach (['live_station','live_iptv','live_tvstudio','settings','live_epg_revision'] as $name) $revision[] = \Vaultcast\Repository::revision($name);
+        foreach (['live_station','live_iptv','live_iptv_status','live_tvstudio','settings','live_epg_revision'] as $name) $revision[] = \Vaultcast\Repository::revision($name);
         $identity = ($viewer['role'] ?? '') === 'admin' ? ['admin'] : [$viewer['id'] ?? $viewer['user_id'] ?? '',$viewer['username'] ?? '',$viewer['role'] ?? ''];
-        $key = 'live-guide-v2|' . hash('sha256', json_encode([$hours,$slim,$identity,$revision]));
+        $key = 'live-guide-v3|' . hash('sha256', json_encode([$hours,$slim,$identity,$revision]));
         $data = \Vaultcast\Repository::cacheGet($key);
         if ($data === null) {
-            // Keep programme windows internally, even for the small Home teaser.
+            // Compact builds retain a short programme window for advancing now/next.
             // Then current/next can advance accurately without rebuilding schedules.
-            $data = $build($hours, false);
-            \Vaultcast\Repository::cachePut($key, $data, $slim ? 300 : 30);
+            $data = $build($hours, $slim);
+            \Vaultcast\Repository::cachePut($key, $data, $slim ? 90 : 30);
         }
         $now = (int)round(microtime(true)*1000);
         if (!is_array($data['channels'] ?? null)) $data['channels']=[];

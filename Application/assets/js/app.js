@@ -5825,7 +5825,7 @@ try {
 
 
   /* ------------------------------ Live ------------------------------ */
-  var live = { guide:null, iptv:null, loadedAt:0, rev:0, loadedRev:-1, busyRev:-1, filter:'', refreshTimer:null, tickTimer:null, busy:null, lastPaint:0 };
+  var live = { guide:null, iptv:null, sources:{}, category:null, page:0, pageFilter:'', guidePages:{}, loadedSlim:false, busySlim:false, request:0, loadedAt:0, rev:0, loadedRev:-1, busyRev:-1, filter:'', refreshTimer:null, tickTimer:null, busy:null, lastPaint:0 };
   var LIVE_BASE = BASE + 'live/';
   /* Live backend is reached through /media/api/live/<action> (api/live_bridge.php):
      public HTTPS 404s any *.php under /media/live/, LAN :9999 works either way. */
@@ -5884,23 +5884,23 @@ try {
      added, removed, toggled, reordered, feeds or station saved) bumps live.rev so the next read
      refetches, and tells other open tabs through localStorage so they refresh too. */
   function ensureLiveData(force){
-    if (!force && live.guide && live.loadedRev === live.rev && Date.now() - live.loadedAt < 90000) return Promise.resolve();
-    if (live.busy && live.busyRev === live.rev) return live.busy;
-    var rev = live.rev;
-    liveApi('iptv').then(function(j){if(rev!==live.rev)return;if(j&&j.ok){live.iptv=j;if(state.view==='live'&&!state.liveChannel&&live.guide)paintLive();}}).catch(function(){});
-    var req = liveApi('guide', '&hours=3').then(function(guide){
-      if (live.busy === req) live.busy = null;
-      if (rev !== live.rev) return ensureLiveData(true); // a write landed while this read was in flight
-      if (guide && guide.channels) live.guide = guide;
-      live.loadedAt = Date.now();
-      live.loadedRev = rev;
-    }, function(e){ if (live.busy === req) live.busy = null; throw e; });
-    live.busy = req; live.busyRev = rev;
+    var slim=state.liveTab==='iptv';
+    if (!force && live.guide && live.loadedSlim===slim && live.loadedRev===live.rev && Date.now()-live.loadedAt<90000) return Promise.resolve();
+    if (live.busy && live.busyRev===live.rev && live.busySlim===slim) return live.busy;
+    var rev=live.rev, sequence=++live.request;
+    var req=liveApi('guide','&hours=3'+(slim?'&slim=1':'')).then(function(guide){
+      if(sequence!==live.request)return;
+      live.busy=null;
+      if(rev!==live.rev)return ensureLiveData(true);
+      if(guide&&guide.channels)live.guide=guide;
+      live.loadedAt=Date.now();live.loadedRev=rev;live.loadedSlim=slim;
+    },function(e){if(sequence===live.request)live.busy=null;throw e;});
+    live.busy=req;live.busyRev=rev;live.busySlim=slim;
     return req;
   }
   function invalidateLiveData(fromOtherTab){
     live.rev = (live.rev || 0) + 1;
-    live.loadedAt = 0;
+    live.loadedAt = 0; live.sources={}; live.guidePages={};
     if (!fromOtherTab) { try { localStorage.setItem('vaultcast-live-rev', String(Date.now()) + ':' + Math.random()); } catch (e) {} }
     if (typeof state !== 'undefined' && state.view === 'live' && typeof paintLive === 'function') {
       ensureLiveData(true).then(function(){ if (state.view === 'live') paintLive(); }).catch(function(){});
@@ -6066,12 +6066,17 @@ try {
     return main;
   }
 
-  function iptvSource(ch){
-    var lineup = (live.iptv && live.iptv.lineup) || [];
-    for (var i = 0; i < lineup.length; i++) if (lineup[i].id === ch.iptvId) return lineup[i];
-    return null;
+  function iptvSource(ch){return live.sources[ch.iptvId]||null;}
+  function loadIptvSource(ch){
+    var id=ch.iptvId;
+    if(live.sources[id])return Promise.resolve(live.sources[id]);
+    return liveApi('iptv_source','id='+encodeURIComponent(id)).then(function(j){
+      if(!j.source)throw new Error('Channel unavailable');
+      live.sources[id]=j.source;return j.source;
+    });
   }
   function iptvStatus(ch){
+    if(ch.streamStatus)return ch.streamStatus;
     var favs = (live.iptv && live.iptv.favourites) || [];
     for (var i = 0; i < favs.length; i++) if (favs[i].id === ch.iptvId) return favs[i].streamStatus || '';
     return '';
@@ -6121,7 +6126,7 @@ try {
         h('span', { text: fmtClock(p.startUnix) + ' \u2013 ' + fmtClock(p.endUnix) }),
         h('span', { className:'lc-left', text: fmtLeft(p.endUnix) })
       ]) : h('div', { className:'lc-time' }, [
-        h('span', { text: [ch.slogan || 'Live', (iptvSource(ch) || {}).quality, 'HLS'].filter(Boolean).join(' \u00b7 ') }),
+        h('span', { text: [ch.slogan || 'Live', ch.quality || (iptvSource(ch) || {}).quality, 'HLS'].filter(Boolean).join(' \u00b7 ') }),
         status === 'ok' ? h('span', { className:'lc-ok', text:'\u25cf online' }) : null
       ]),
       h('div', { className:'lc-bar' }, [ h('span', { style:'width:' + (isIptv ? 100 : pct) + '%', 'data-s': p ? String(p.startUnix) : '', 'data-e': p ? String(p.endUnix) : '' }) ]),
@@ -7488,8 +7493,8 @@ try {
     live.refreshTimer = setInterval(function(){
       if (state.view !== 'live'||state.liveChannel) { stopLiveTimers(); return; }
       if (document.hidden) return;
-      ensureLiveData(true).then(function(){ if (state.view === 'live') paintLive(); }).catch(function(){});
-    }, 60000);
+      ensureLiveData(false).then(function(){ if (state.view === 'live') paintLive(); }).catch(function(){});
+    }, 90000);
     live.tickTimer = setInterval(tickLive, 10000);
   }
   function tickLive(){
@@ -7520,6 +7525,95 @@ try {
     var nn = progNowAndNext(ch);
     var hay = [ch.name, ch.number, ch.slogan, ch.section, nn.now && nn.now.title, nn.nxt && nn.nxt.title].join(' ').toLowerCase();
     return hay.indexOf(q) >= 0;
+  }
+  var IPTV_PAGE_SIZE=40;
+  function iptvPageControls(total){
+    var page=live.page,pages=Math.ceil(total/IPTV_PAGE_SIZE);
+    if(pages<=1)return null;
+    function change(n){
+      live.page=Math.max(0,Math.min(pages-1,n));paintLive();
+      var section=document.getElementById('live-iptv');if(section)section.scrollIntoView({block:'start'});
+    }
+    return h('div',{className:'row-actions iptv-page-controls','aria-label':'IPTV pages'},[
+      h('button',{className:'btn',type:'button',text:'Previous',disabled:page===0,onClick:function(){change(page-1);}}),
+      h('span',{className:'muted',text:'Page '+(page+1)+' of '+pages+' · '+total+' channels'}),
+      h('button',{className:'btn',type:'button',text:'Next',disabled:page>=pages-1,onClick:function(){change(page+1);}})
+    ]);
+  }
+  function iptvPageGuide(channels){
+    var host=h('div',{},[guideEl(channels)]);
+    if(!channels.length)return host;
+    var pairs=channels.map(function(c){return {id:c.iptvId,tvgId:c.tvgId||''};});
+    var key=JSON.stringify(pairs),observer=null;
+    function loadPage(){
+      if(observer){observer.disconnect();observer=null;}
+      if(!host.isConnected)return;
+      var cached=live.guidePages[key];
+      if(!cached||Date.now()-cached.at>90000){
+        cached={at:Date.now(),promise:liveApi('iptv_programmes','channels='+encodeURIComponent(key))};
+        live.guidePages[key]=cached;
+        var keys=Object.keys(live.guidePages);if(keys.length>12)delete live.guidePages[keys[0]];
+      }
+      cached.promise.then(function(j){
+        if(!host.isConnected)return;
+        channels.forEach(function(c){c.programs=(j.programmes||{})[c.iptvId]||[];});
+        host.replaceChildren(guideEl(channels));
+      }).catch(function(){delete live.guidePages[key];});
+    }
+    if('IntersectionObserver' in window){
+      observer=new IntersectionObserver(function(entries){if(!host.isConnected){observer.disconnect();return;}if(entries.some(function(e){return e.isIntersecting;}))loadPage();},{rootMargin:'300px'});
+      observer.observe(host);
+    }else setTimeout(loadPage,0);
+    return host;
+  }
+  function iptvCategory(ch){
+    var group=String(ch.slogan||'').split(';')[0].trim();
+    return !group||/^(undefined|other)$/i.test(group)?'Other':group;
+  }
+  function paintIptvGuideBrowser(root,channels){
+    var groups={},order=['General','Entertainment','News','Sports','Movies','Series','Kids','Documentary','Music'];
+    channels.forEach(function(c){var key='group:'+iptvCategory(c);(groups[key]||(groups[key]=[])).push(c);});
+    var keys=Object.keys(groups).sort(function(a,b){
+      var an=a.slice(6),bn=b.slice(6),ai=order.indexOf(an),bi=order.indexOf(bn);
+      return (ai<0?99:ai)-(bi<0?99:bi)||an.localeCompare(bn);
+    });
+    if(live.pageFilter!==live.filter){
+      live.pageFilter=live.filter;live.page=0;live.category=live.filter?'__all__':null;
+    }
+    if(!live.category||(!groups[live.category]&&live.category!=='__all__'))live.category=keys[0]||'__all__';
+    var selected=live.category==='__all__'?channels:(groups[live.category]||[]);
+    live.page=Math.min(live.page,Math.max(0,Math.ceil(selected.length/IPTV_PAGE_SIZE)-1));
+    var visible=selected.slice(live.page*IPTV_PAGE_SIZE,(live.page+1)*IPTV_PAGE_SIZE);
+    function select(key){
+      live.category=key;live.page=0;paintLive();
+      var buttons=document.querySelectorAll('.iptv-category-button');
+      for(var i=0;i<buttons.length;i++)if(buttons[i].getAttribute('data-category')===key){buttons[i].focus({preventScroll:true});break;}
+    }
+    function categoryButton(key,label,count){
+      return h('button',{className:'iptv-category-button'+(key===live.category?' active':''),type:'button',
+        'data-category':key,'aria-pressed':String(key===live.category),onClick:function(){select(key);}},[
+        h('span',{text:label}),h('small',{text:String(count)})
+      ]);
+    }
+    var menu=h('nav',{className:'iptv-category-menu','aria-label':'IPTV categories'},[
+      h('h3',{text:'Categories'})
+    ].concat(keys.map(function(k){return categoryButton(k,k.slice(6),groups[k].length);})).concat([
+      categoryButton('__all__','All channels',channels.length)
+    ]));
+    var section=h('section',{className:'live-section',id:'live-iptv'},[
+      h('div',{className:'row-head'},[h('h2',{text:'IPTV guide'}),h('span',{className:'meta',text:channels.length+' channels · '+keys.length+' categories'})])
+    ]);
+    if(!channels.length){section.appendChild(emptyState(live.filter?'No IPTV channels match':'No IPTV channels','Manage your playlist in Live settings → IPTV.'));root.appendChild(section);return;}
+    var cards=h('details',{className:'iptv-card-list'},[h('summary',{text:'Channel cards'})]);
+    cards.addEventListener('toggle',function(){
+      if(cards.open&&cards.childElementCount===1)cards.appendChild(liveIptvGrid(visible));
+    });
+    var content=h('div',{className:'iptv-guide-content'},[
+      h('div',{className:'row-head'},[h('h3',{text:live.category==='__all__'?'All channels':live.category.slice(6)}),h('span',{className:'meta',text:selected.length+' channels'})]),
+      iptvPageControls(selected.length),iptvPageGuide(visible),iptvPageControls(selected.length),cards
+    ]);
+    section.appendChild(h('div',{className:'iptv-guide-browser'},[menu,content]));
+    root.appendChild(section);
   }
   function liveIptvGrid(channels){
     if(!channels.some(function(c){return !!c.lineupGroup;}))
@@ -7552,6 +7646,7 @@ try {
         h('button', { className:'linkish', type:'button', text:'Clear filter', onClick: function(){ live.filter = ''; var b = $('#q'); if (b) b.value = ''; paintLive(); } })
       ]));
     }
+    if(tab==='iptv'){paintIptvGuideBrowser(root,iptv);tickLive();return;}
     if(tab==='now'||tab==='relay')root.appendChild(h('section', { className:'live-section', id:'live-relay' }, [
       h('div', { className:'row-head' }, [ h('h2', { text:'Relay' }), h('span', { className:'meta', text:'PseudoTV from your library \u00b7 ' + relay.length + ' channel' + (relay.length === 1 ? '' : 's') }),tab==='now'?h('button',{className:'btn ghost row-more',text:'All Relay channels',onClick:function(){goLiveTab('relay');}}):null ]),
       relay.length ? (tab==='now'?liveStationRail(relay.map(function(c){return liveCardEl(c,{compact:true});}),'Relay channels'):h('div',{className:'live-grid'},relay.map(function(c){return liveCardEl(c);})))
@@ -7559,7 +7654,7 @@ try {
     ]));
     if(tab==='now'||tab==='iptv')root.appendChild(h('section', { className:'live-section', id:'live-iptv' }, [
       h('div', { className:'row-head' }, [ h('h2', { text:'IPTV' }), h('span', { className:'meta', text:'Favourites from your M3U feeds \u00b7 ' + iptv.length }),tab==='now'?h('button',{className:'btn ghost row-more',text:'All IPTV channels',onClick:function(){goLiveTab('iptv');}}):null ]),
-      iptv.length ? (tab==='now'?liveStationRail(iptv.map(function(c){return liveCardEl(c,{compact:true});}),'IPTV channels'):liveIptvGrid(iptv))
+      iptv.length ? (tab==='now'?liveStationRail(iptv.slice(0,60).map(function(c){return liveCardEl(c,{compact:true});}),'IPTV channels'):liveIptvGrid(iptv))
         : emptyState(live.filter ? 'No IPTV channels match' : 'No IPTV favourites yet',
             live.filter ? '' : 'Browse your playlist feeds and add favourites in Live settings \u2192 IPTV.',
             live.filter ? null : [ h('button', { className:'btn', type:'button', text:'Open Live settings', onClick: function(){ openSettings('live-channels'); } }) ])
@@ -7570,7 +7665,7 @@ try {
         h('h2', { text:'Guide' }),
         h('span', { className:'meta', text: 'Relay schedule + IPTV XMLTV' + (live.guide && live.guide.epgUpdatedAt ? ' \u00b7 EPG ' + String(live.guide.epgUpdatedAt).slice(0, 16).replace('T', ' ') : '') })
       ]),
-      guideEl(tab==='relay'?relay:tab==='iptv'?iptv:chans)
+      guideEl(tab==='relay'?relay:tab==='now'?relay.concat(iptv.slice(0,40)):chans)
     ]));
     root.appendChild(h('div', { className:'live-foot muted' }, [
       'Relay plays MP4 straight from the server. IPTV is HLS through the same-origin proxy. ',
@@ -8247,7 +8342,12 @@ try {
       var c = lp.ch;
       var src = providerContext?providerContext.sources[c.id]:iptvSource(c);
       paintNow(null);
-      if (!src || !src.url) { msg('Channel is not in the IPTV lineup any more.'); return; }
+      if(!src&&!providerContext){
+        setTuning(true);msg('Loading channel…');
+        loadIptvSource(c).then(function(){if(tok===lp.token)tuneIptv();}).catch(function(e){if(tok===lp.token){setTuning(false);msg(friendlyMessage(e));}});
+        return;
+      }
+      if (!src || !src.url) { setTuning(false);msg('Channel is not in the IPTV lineup any more.'); return; }
       setTuning(true);
       attachIptvStream(video,src,{jar:hlsJar(),current:function(){return tok===lp.token;},play:safePlay,stream:function(hls){lp.hls=hls;},note:msg,error:function(message){setTuning(false);msg(message);if(providerContext&&providerContext.onError)providerContext.onError(message);}});
     }

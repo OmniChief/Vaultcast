@@ -1002,7 +1002,17 @@ function iptv_automatic_lineup($state): array {
     $key = $id . ':' . sha1($feed['url']);
     if (isset($cache[$key])) return $cache[$key];
     try {
-        $index = iptv_feed_index($feed);
+        $raw = iptv_cache_path_feed($id);
+        if (PHP_SAPI !== 'cli') {
+            // Browsing must never wait for a remote playlist download.
+            if (!is_file($raw) || time() - filemtime($raw) >= 86400) {
+                LiveGuideCache::queueEpg();
+            }
+            if (!is_file($raw)) return [];
+            $index = iptv_playlist_index($raw, false);
+        } else {
+            $index = iptv_feed_index($feed);
+        }
     } catch (Throwable $error) {
         // Continue using the last successful download while the source is offline.
         $path = iptv_cache_path_feed($id) . '.index.json';
@@ -1025,6 +1035,37 @@ function iptv_automatic_lineup($state): array {
         $out[] = $ch;
     }
     return $cache[$key] = $out;
+}
+
+/** Check logo membership without sorting or rebuilding the entire live lineup. */
+function iptv_lineup_logo_allowed(string $url): bool {
+    $state = iptv_load();
+    foreach ($state['channels'] as $channel) {
+        if ((!isset($channel['enabled']) || $channel['enabled']) && ($channel['logo'] ?? '') === $url) return true;
+    }
+    $id = (string)($state['lineupFeedId'] ?? '');
+    $feed = $id !== '' ? iptv_feed_by_id($state, $id) : null;
+    if (!$feed || empty($feed['enabled']) || ($feed['type'] ?? '') === 'stalker') return false;
+    $raw = iptv_cache_path_feed($id);
+    if (!is_file($raw)) return false;
+    $signature = filemtime($raw) . ':' . filesize($raw);
+    $path = $raw . '.logos.json';
+    $saved = is_file($path) ? json_decode((string)@file_get_contents($path), true) : null;
+    if (!is_array($saved) || ($saved['sig'] ?? '') !== $signature) {
+        $index = iptv_playlist_index($raw, false);
+        $logos = [];
+        foreach ($index['channels'] as $channel) {
+            $logo = (string)($channel['logo'] ?? '');
+            if ($logo !== '') $logos[hash('sha256', $logo)] = true;
+        }
+        $saved = ['sig' => $signature, 'logos' => $logos];
+        $tmp = $path . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        $body = json_encode($saved);
+        if ($body !== false && @file_put_contents($tmp, $body, LOCK_EX) !== false) {
+            if (!@rename($tmp, $path)) @unlink($tmp);
+        }
+    }
+    return !empty($saved['logos'][hash('sha256', $url)]);
 }
 
 function iptv_lineup_channels($state = null) {

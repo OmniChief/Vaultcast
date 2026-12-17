@@ -3424,3 +3424,25 @@ html[data-motion="reduced"] .vca-overall span,html[data-motion="reduced"] .vca-b
 .stalker-library-alphabet{display:flex;flex-wrap:wrap;gap:3px;margin:12px 0}.stalker-library-alphabet .btn{min-width:32px;padding:6px}.stalker-library-alphabet .active{outline:2px solid currentColor}
 .stalker-library-details{font-size:.85rem}.stalker-library-details summary{cursor:pointer;padding:6px 0}.stalker-library-details select{max-width:100%;width:100%}.stalker-library-details p{overflow-wrap:anywhere}.stalker-vod-poster-frame{position:relative}
 .stalker-library-legend .available{color:#22c55e}.stalker-library-legend .unavailable{color:#ef4444}.stalker-library-legend .local{color:#60a5fa}
+
+
+/* IPTV category browser */
+.iptv-guide-browser { display:grid; grid-template-columns:minmax(160px, 220px) minmax(0, 1fr); gap:20px; padding:0 var(--gutter); align-items:start; }
+.iptv-category-menu { display:flex; flex-direction:column; gap:4px; max-height:70vh; overflow:auto; padding:12px; border:1px solid var(--border); border-radius:16px; background:var(--panel, rgba(255,255,255,.03)); }
+.iptv-category-menu h3 { margin:4px 8px 8px; font-size:1rem; }
+.iptv-category-button { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border:1px solid transparent; border-radius:9px; background:transparent; color:var(--text); text-align:left; cursor:pointer; font:inherit; }
+.iptv-category-button small { color:var(--muted); font-size:.75rem; }
+.iptv-category-button:hover,.iptv-category-button.active { background:rgba(124,108,255,.16); border-color:var(--accent); }
+.iptv-category-button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.iptv-guide-content { min-width:0; }
+.iptv-guide-content .guide-scroll { margin:8px 0; max-height:65vh; overflow:auto; }
+.iptv-page-controls { margin:10px 0; }
+.iptv-card-list { margin:16px 0; }
+.iptv-card-list summary { cursor:pointer; color:var(--muted); padding:10px 0; }
+.iptv-card-list .live-grid { padding:4px 0; }
+@media(max-width:760px) {
+  .iptv-guide-browser { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .iptv-category-menu { flex-direction:row; align-items:center; max-height:none; overflow-x:auto; padding:8px; }
+  .iptv-category-menu h3 { display:none; }
+  .iptv-category-button { flex:none; white-space:nowrap; }
+}

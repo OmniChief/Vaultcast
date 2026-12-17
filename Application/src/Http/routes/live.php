@@ -83,18 +83,15 @@ function live_bridge_logo(): void {
     $u = trim((string)($_GET['u'] ?? ''));
     if ($u === '' || !preg_match('#^https?://#i', $u)) live_bridge_deny(400, 'Bad logo url');
     require_once STREAM_ROOT . '/src/Live/iptv.php';
-    $ok = false;
-    foreach (iptv_lineup_channels() as $c) {
-        if ((string)($c['logo'] ?? '') === $u) { $ok = true; break; }
-    }
+    $ok = iptv_lineup_logo_allowed($u);
     if (!$ok) foreach (Radio::stations() as $station) if (($station['logo'] ?? '')===$u) {$ok=true;break;}
     if (!$ok) live_bridge_deny(403, 'Logo is not in the saved lineup');
-    if (live_bridge_host_blocked((string) parse_url($u, PHP_URL_HOST))) live_bridge_deny(403, 'Upstream not allowed');
     $dir = STREAM_DATA . '/live/iptv_cache/logos';
     if (!is_dir($dir)) @mkdir($dir, 0775, true);
     $file = $dir . '/' . md5($u) . '.img';
     $meta = $file . '.type';
     if (!is_file($file) || filemtime($file) < time() - 7 * 86400) {
+        if (live_bridge_host_blocked((string) parse_url($u, PHP_URL_HOST))) live_bridge_deny(403, 'Upstream not allowed');
         if (!function_exists('curl_init')) live_bridge_deny(500, 'curl required');
         $ch = curl_init($u);
         curl_setopt_array($ch, [
@@ -240,7 +237,7 @@ if ($__liveAction !== null) {
         header('Location: ' . $base . '/netplay/application/live/' . $__liveAction . ($query === '' ? '' : '?' . $query), true, 307);
         exit;
     }
-    $readActions = [ 'guide', 'now', 'iptv', 'iptv_status', 'file', 'iptv_hls', 'logo', 'local_file', 'station', 'catalogue', 'programme_source', 'duration', 'channel_logo', 'iptv_browse', 'epg_refresh', 'm3u', 'tune', 'tv_studio', 'tv_preview', 'tv_health', 'xmltv', 'playlist', 'channels', 'radio', 'radio_search', 'epg_channels', 'tmdb_metadata'];
+    $readActions = [ 'guide', 'now', 'iptv', 'iptv_source', 'iptv_programmes', 'iptv_status', 'file', 'iptv_hls', 'logo', 'local_file', 'station', 'catalogue', 'programme_source', 'duration', 'channel_logo', 'iptv_browse', 'epg_refresh', 'm3u', 'tune', 'tv_studio', 'tv_preview', 'tv_health', 'xmltv', 'playlist', 'channels', 'radio', 'radio_search', 'epg_channels', 'tmdb_metadata'];
     $writeActions = ['tv_slot_preview','iptv_preview','station', 'iptv_add', 'iptv_remove', 'iptv_toggle', 'iptv_probe', 'iptv_save', 'epg_refresh', 'tv_studio', 'tv_channels', 'channel_logo', 'radio_save', 'epg_map'];
     $m = $_SERVER['REQUEST_METHOD'] ?? 'GET';
     $isWrite = ($m === 'POST' || $m === 'PUT' || $m === 'PATCH' || $m === 'DELETE');
@@ -524,6 +521,35 @@ try {
     }
 
     // --- IPTV (multi-feed .m3u playlists) ---
+    if ($action === 'iptv_programmes' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        require_once STREAM_ROOT . '/src/Live/epg.php';
+        $pairs = json_decode((string)($_GET['channels'] ?? ''), true);
+        if (!is_array($pairs) || count($pairs) > 60) {
+            http_response_code(400); echo json_encode(['error' => 'Invalid channel page']); exit;
+        }
+        $index = epg_load_iptv_index();
+        $now = (int)round(microtime(true) * 1000);
+        $result = [];
+        foreach ($pairs as $pair) {
+            if (!is_array($pair)) continue;
+            $id = (string)($pair['id'] ?? '');
+            $tvg = (string)($pair['tvgId'] ?? '');
+            if ($id === '' || strlen($id) > 160 || strlen($tvg) > 160) continue;
+            $programs = $index['programs'][$id] ?? ($index['programs'][$tvg] ?? []);
+            $result[$id] = array_values(array_filter($programs, static function ($p) use ($now) {
+                return ($p['endUnix'] ?? 0) >= $now - 900000 && ($p['startUnix'] ?? PHP_INT_MAX) <= $now + 10800000;
+            }));
+        }
+        json_out(['ok' => true, 'programmes' => $result]); exit;
+    }
+    if ($action === 'iptv_source' && $_SERVER['REQUEST_METHOD'] === 'GET') {
+        require_once STREAM_ROOT . '/src/Live/iptv.php';
+        $id = (string)($_GET['id'] ?? '');
+        foreach (iptv_lineup_channels() as $channel) {
+            if ($channel['id'] === $id) { json_out(['ok' => true, 'source' => $channel]); exit; }
+        }
+        http_response_code(404); json_out(['error' => 'Channel unavailable']); exit;
+    }
     if ($action === 'iptv' && $_SERVER['REQUEST_METHOD'] === 'GET') {
         require_once STREAM_ROOT . '/src/Live/iptv.php';
         $state = iptv_load();

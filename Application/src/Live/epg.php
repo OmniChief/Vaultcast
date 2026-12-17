@@ -518,10 +518,11 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
             'watchUrl' => \Vaultcast\Database::basePath() . '#/live/' . rawurlencode($ch['id']),
             'now' => $nowProg,
             'next' => $nextProg,
-            'programs' => $programs,
+            'programs' => $slim ? array_slice($programs, 0, 8) : $programs,
         );
     }
 
+    $streamStatuses = iptv_status_load()['entries'];
     foreach (iptv_lineup_channels($iptv) as $ch) {
         $programs = array();
         if (!empty($index['programs'][$ch['id']])) {
@@ -547,6 +548,9 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
             'iptvId' => $ch['id'],
             'tvgId' => $ch['tvgId'],
             'automaticLineup' => !empty($ch['automaticLineup']),
+            'quality' => $ch['quality'] ?? '',
+            'streamStatus' => !empty($ch['url']) && isset($streamStatuses[iptv_status_key($ch['url'])])
+                ? (!empty($streamStatuses[iptv_status_key($ch['url'])]['ok']) ? 'ok' : 'bad') : 'unknown',
             'lineupGroup' => $ch['lineupGroup'] ?? '',
             'kind' => 'iptv',
             'section' => 'IPTV',
@@ -557,7 +561,7 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
             'watchUrl' => \Vaultcast\Database::basePath() . '#/live/iptv:' . rawurlencode($ch['id']),
             'now' => $nowProg,
             'next' => $nextProg,
-            'programs' => $programs,
+            'programs' => $slim ? array_slice($programs, 0, 8) : $programs,
         );
     }
 
@@ -574,12 +578,7 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
         return strcmp(isset($a['id']) ? $a['id'] : '', isset($b['id']) ? $b['id'] : '');
     });
 
-    if ($slim) {
-        foreach ($channels as &$ch) {
-            unset($ch['programs']);
-        }
-        unset($ch);
-    }
+    // LiveGuideCache removes the compact programme windows after updating now/next.
     return array(
         'ok' => true,
         'generatedAt' => $now,
