@@ -479,13 +479,74 @@ function epg_load_iptv_index() {
     return $data;
 }
 
+function epg_guide_shard(string $id): int {
+    return hexdec(substr(md5($id), 0, 2)) % 32;
+}
+/** Build compact now/next data and page-sized programme shards off the request thread. */
+function epg_prepare_iptv_guide(): array {
+    $state = iptv_load();
+    $dir = iptv_guide_cache_dir();
+    $signature = iptv_guide_cache_signature($state);
+    $meta = is_file($dir . '/ready.json') ? json_decode((string)@file_get_contents($dir . '/ready.json'), true) : [];
+    $rebuild = ($meta['signature'] ?? '') !== $signature || !is_file($dir . '/lineup.json');
+    $lineup = $rebuild ? iptv_lineup_channels($state) : json_decode((string)file_get_contents($dir . '/lineup.json'), true);
+    // Downloading a previously uncached feed can change its signature.
+    $signature = iptv_guide_cache_signature($state);
+    $index = epg_load_iptv_index();
+    $now = (int)round(microtime(true) * 1000);
+    $compact = []; $shards = array_fill(0, 32, []);
+    foreach (($index['programs'] ?? []) as $id => $rows) {
+        $id = (string)$id;
+        if ($rebuild) $shards[epg_guide_shard($id)][$id] = $rows;
+        $near = array_values(array_filter($rows, static function($row) use ($now) {
+            return ($row['endUnix'] ?? 0) >= $now - 900000 && ($row['startUnix'] ?? PHP_INT_MAX) <= $now + 43200000;
+        }));
+        if ($near) $compact[$id] = array_slice($near, 0, 4);
+    }
+    if ($rebuild) {
+        foreach ($shards as $n => $rows) iptv_guide_cache_write($dir . '/programs-' . $n . '.json', $rows);
+        iptv_guide_cache_write($dir . '/lineup.json', $lineup);
+    }
+    if ($signature !== iptv_guide_cache_signature($state)) throw new RuntimeException('IPTV guide changed during preparation.');
+    iptv_guide_cache_write($dir . '/near.json', ['programs'=>$compact, 'updatedAt'=>$index['updatedAt'] ?? null, 'errors'=>$index['errors'] ?? []]);
+    iptv_guide_cache_write($dir . '/ready.json', ['signature'=>$signature, 'nearAt'=>time()]);
+    return ['ok'=>true, 'channels'=>count($lineup)];
+}
+function epg_programmes_for_page(array $pairs): array {
+    $dir = iptv_guide_cache_dir(); $shards = []; $result = [];
+    foreach ($pairs as $pair) {
+        if (!is_array($pair)) continue;
+        $id = (string)($pair['id'] ?? ''); $tvg = (string)($pair['tvgId'] ?? '');
+        if ($id === '' || strlen($id) > 160 || strlen($tvg) > 160) continue;
+        foreach ([$id, $tvg] as $key) {
+            if ($key === '') continue;
+            $n = epg_guide_shard($key);
+            if (!isset($shards[$n])) {
+                $file = $dir . '/programs-' . $n . '.json';
+                $shards[$n] = is_file($file) ? (json_decode((string)@file_get_contents($file), true) ?: []) : [];
+            }
+            if (!empty($shards[$n][$key])) { $result[$id] = $shards[$n][$key]; break; }
+        }
+        if (!isset($result[$id])) $result[$id] = [];
+    }
+    return $result;
+}
+
 function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride = null) {
     $hours = max(1, min(48, (int)$hours));
     $now = (int) round(microtime(true) * 1000);
     $from = $now - 15 * 60000;
     $to = $now + $hours * 3600000;
     $iptv = iptv_load();
-    $index = epg_load_iptv_index();
+    $preparing = false;
+    if ($slim) {
+        // Schedule lineup preparation before any guide refresh on a cold installation.
+        $iptvChannels = iptv_guide_lineup($iptv);
+        $near = iptv_guide_cache_dir() . '/near.json';
+        $index = is_file($near) ? (json_decode((string)@file_get_contents($near), true) ?: []) : [];
+    } else {
+        $index = epg_load_iptv_index();
+    }
     // Refresh configured guides and guides advertised by enabled playlists.
     if (!empty($iptv['epgUrls']) || iptv_live_feeds($iptv)) {
         $stale = empty($index['updatedAt']) || (time() - strtotime($index['updatedAt'])) > 21600;
@@ -524,7 +585,13 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
     }
 
     $streamStatuses = iptv_status_load()['entries'];
-    foreach (iptv_lineup_channels($iptv) as $ch) {
+    if (!$slim) $iptvChannels = iptv_lineup_channels($iptv);
+    if ($slim && !$iptvChannels) {
+        $ready = iptv_guide_cache_dir() . '/ready.json';
+        $meta = is_file($ready) ? json_decode((string)@file_get_contents($ready), true) : [];
+        $preparing = !is_file(iptv_guide_cache_dir() . '/lineup.json') || ($meta['signature'] ?? '') !== iptv_guide_cache_signature($iptv);
+    }
+    foreach ($iptvChannels as $ch) {
         $programs = array();
         if (!empty($index['programs'][$ch['id']])) {
             $programs = $index['programs'][$ch['id']];
@@ -535,7 +602,7 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
         $programs = array_values(array_filter($programs, function ($p) use ($from, $to) {
             return $p['endUnix'] >= $from && $p['startUnix'] <= $to;
         }));
-        if (!$programs) {
+        if (!$programs && !$slim) {
             $programs = epg_live_placeholder($ch['name'], $now - 60000, $to);
         }
         $nowProg = null;
@@ -588,6 +655,7 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
         'generatedAt' => $now,
         'hours' => $hours,
         'slim' => $slim ? true : false,
+        'iptvPreparing' => $preparing,
         'historyDays' => isset($station['historyDays']) ? max(1, min(14, (int)$station['historyDays'])) : 7,
         'epgUpdatedAt' => isset($index['updatedAt']) ? $index['updatedAt'] : null,
         'epgErrors' => isset($index['errors']) ? $index['errors'] : array(),

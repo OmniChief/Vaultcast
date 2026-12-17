@@ -554,15 +554,10 @@ try {
         if (!is_array($pairs) || count($pairs) > 60) {
             http_response_code(400); echo json_encode(['error' => 'Invalid channel page']); exit;
         }
-        $index = epg_load_iptv_index();
+        $page = epg_programmes_for_page($pairs);
         $now = (int)round(microtime(true) * 1000);
         $result = [];
-        foreach ($pairs as $pair) {
-            if (!is_array($pair)) continue;
-            $id = (string)($pair['id'] ?? '');
-            $tvg = (string)($pair['tvgId'] ?? '');
-            if ($id === '' || strlen($id) > 160 || strlen($tvg) > 160) continue;
-            $programs = $index['programs'][$id] ?? ($index['programs'][$tvg] ?? []);
+        foreach ($page as $id => $programs) {
             $result[$id] = array_values(array_filter($programs, static function ($p) use ($now) {
                 return ($p['endUnix'] ?? 0) >= $now - 900000 && ($p['startUnix'] ?? PHP_INT_MAX) <= $now + 10800000;
             }));

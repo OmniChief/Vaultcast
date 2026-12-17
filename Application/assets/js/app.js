@@ -5884,7 +5884,7 @@ try {
      added, removed, toggled, reordered, feeds or station saved) bumps live.rev so the next read
      refetches, and tells other open tabs through localStorage so they refresh too. */
   function ensureLiveData(force){
-    var slim=state.liveTab==='iptv';
+    var slim=true;
     if (!force && live.guide && live.loadedSlim===slim && live.loadedRev===live.rev && Date.now()-live.loadedAt<90000) return Promise.resolve();
     if (live.busy && live.busyRev===live.rev && live.busySlim===slim) return live.busy;
     var rev=live.rev, sequence=++live.request;
@@ -5893,7 +5893,7 @@ try {
       live.busy=null;
       if(rev!==live.rev)return ensureLiveData(true);
       if(guide&&guide.channels)live.guide=guide;
-      live.loadedAt=Date.now();live.loadedRev=rev;live.loadedSlim=slim;
+      live.loadedAt=guide&&guide.iptvPreparing?0:Date.now();live.loadedRev=rev;live.loadedSlim=slim;
     },function(e){if(sequence===live.request)live.busy=null;throw e;});
     live.busy=req;live.busyRev=rev;live.busySlim=slim;
     return req;
@@ -7481,7 +7481,13 @@ try {
   function loadLive(force){
     stopLiveTimers();
     var liveHost=$('#live-view');
-    ensureLiveData(force).then(function(){if(liveHost&&liveHost.isConnected&&state.view==='live'&&!state.liveChannel)paintLive();}).catch(function(e){
+    ensureLiveData(force).then(function(){
+      if(!liveHost||!liveHost.isConnected||state.view!=='live'||state.liveChannel)return;
+      if(live.guide&&live.guide.iptvPreparing){
+        liveHost.replaceChildren(h('p',{className:'muted',text:'Preparing the IPTV guide in the background…'}));
+        setTimeout(function(){if(liveHost.isConnected&&state.view==='live')loadLive(false);},5000);
+      } else paintLive();
+    }).catch(function(e){
       if(!liveHost||!liveHost.isConnected||state.view!=='live'||state.liveChannel)return;
       var root = $('#live-view');
       if (!root) return;
