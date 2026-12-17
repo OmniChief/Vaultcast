@@ -358,9 +358,10 @@ function epg_refresh_locked($force) {
     $hasStalker=false;
     foreach($iptv['feeds'] as $feed) if(($feed['type']??'')==='stalker'&&!empty($feed['enabled'])){$hasStalker=true;break;}
     if(!$hasStalker)$openSources=[];
-    $urls = array_values(array_unique(array_merge($iptv['epgUrls'],array_values($openSources))));
-    if (array_diff($urls,array_values($openSources)) && !class_exists('XMLReader')) throw new RuntimeException('PHP XMLReader is required to import XMLTV programme guides.');
+    // Populate playlist caches in this background job before reading their advertised guides.
     $wanted = epg_wanted_ids($iptv);
+    $urls = array_values(array_unique(array_merge($iptv['epgUrls'], iptv_playlist_epg_urls($iptv), array_values($openSources))));
+    if (array_diff($urls,array_values($openSources)) && !class_exists('XMLReader')) throw new RuntimeException('PHP XMLReader is required to import XMLTV programme guides.');
     $fetched = array();
     $errors = array();
     $maxAge = $force ? 0 : 21600;
@@ -485,8 +486,8 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
     $to = $now + $hours * 3600000;
     $iptv = iptv_load();
     $index = epg_load_iptv_index();
-    // Auto-refresh if stale and urls configured
-    if (!empty($iptv['epgUrls'])) {
+    // Refresh configured guides and guides advertised by enabled playlists.
+    if (!empty($iptv['epgUrls']) || iptv_live_feeds($iptv)) {
         $stale = empty($index['updatedAt']) || (time() - strtotime($index['updatedAt'])) > 21600;
         if ($stale) {
             LiveGuideCache::queueEpg(); // The viewer reads the previous index; network work runs in CLI.
@@ -549,6 +550,8 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
             'tvgId' => $ch['tvgId'],
             'automaticLineup' => !empty($ch['automaticLineup']),
             'country' => iptv_channel_country($ch),
+            'sourceName' => $ch['sourceName'] ?? '',
+            'countryLineup' => !empty($ch['countryLineup']),
             'quality' => $ch['quality'] ?? '',
             'streamStatus' => !empty($ch['url']) && isset($streamStatuses[iptv_status_key($ch['url'])])
                 ? (!empty($streamStatuses[iptv_status_key($ch['url'])]['ok']) ? 'ok' : 'bad') : 'unknown',

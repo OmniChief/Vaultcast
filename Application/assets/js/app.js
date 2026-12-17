@@ -7541,7 +7541,15 @@ try {
     ]);
   }
   function iptvPageGuide(channels){
-    var host=h('div',{},[guideEl(channels)]);
+    function groupedGuide(){
+      var groups=[['guide','With programme guide'],['unlisted','Without guide'],['duplicates','Duplicates']];
+      if(!channels.some(function(c){return !!c.lineupGroup;}))return guideEl(channels);
+      return h('div',{className:'stack'},groups.map(function(group){
+        var items=channels.filter(function(c){return (c.lineupGroup||'unlisted')===group[0];});
+        return items.length?h('section',{className:'live-section'},[h('h3',{text:group[1]}),guideEl(items)]):null;
+      }));
+    }
+    var host=h('div',{},[groupedGuide()]);
     if(!channels.length)return host;
     var pairs=channels.map(function(c){return {id:c.iptvId,tvgId:c.tvgId||''};});
     var key=JSON.stringify(pairs),observer=null;
@@ -7557,7 +7565,7 @@ try {
       cached.promise.then(function(j){
         if(!host.isConnected)return;
         channels.forEach(function(c){c.programs=(j.programmes||{})[c.iptvId]||[];});
-        host.replaceChildren(guideEl(channels));
+        host.replaceChildren(groupedGuide());
       }).catch(function(){delete live.guidePages[key];});
     }
     if('IntersectionObserver' in window){
@@ -17141,29 +17149,11 @@ function viewCollectionDetail(){
       ])
     ]));
 
-    // A whole playlist can appear in Live without saving each channel as a favourite.
+    // Enabled playlists are combined automatically in Live.
     host.appendChild(h('div', { className: 'settings-card stack' }, [
       h('h3', { text: 'Live playlist lineup' }),
-      h('p', { className: 'muted', text: 'Show every channel from one M3U feed in Live automatically. Add your EPG Relay XMLTV link below for programme listings.' }),
-      h('label', {}, ['Playlist in Live', h('select', { id: 'iptvLineupFeed' },
-        [h('option', { value: '', text: 'Favourites only', selected: !iptv.lineupFeedId })].concat(feeds.filter(function(f){ return f.enabled !== false; }).map(function(f){
-          return h('option', { value: f.id, text: f.name || f.id, selected: iptv.lineupFeedId === f.id });
-        }))
-      )]),
-      h('label', {}, ['Channel order', h('select', { id: 'iptvLineupOrder' }, [
-        h('option', { value: 'uk', text: 'Guide first, then unlisted and duplicates', selected: iptv.lineupOrder !== 'source' }),
-        h('option', { value: 'source', text: 'Playlist order', selected: iptv.lineupOrder === 'source' })
-      ])]),
-      h('button', { className: 'btn primary', type: 'button', text: 'Save live lineup', onClick: function(){
-        var feed = ($('#iptvLineupFeed') || {}).value || '';
-        var order = ($('#iptvLineupOrder') || {}).value || 'uk';
-        liveApiPost('iptv_save', { lineupFeedId: feed, lineupOrder: order }).then(function(res){
-          if (!res.ok || !res.body || !res.body.ok) { liveSetMsg((res.body && res.body.error) || 'Save failed', true); return; }
-          liveSet.iptv = res.body.iptv;
-          liveSetMsg('Live playlist lineup saved.');
-          paintLiveIptv(host);
-        }).catch(function(error){ liveSetMsg(error.message || 'Save failed', true); });
-      } })
+      h('p', { className: 'muted', text: 'All enabled M3U playlists appear in Live automatically. Traditional country services are preferred, followed by channels with guide information, channels without it, and duplicates.' }),
+      h('p', { className: 'muted', text: 'Enabled M3U playlists: ' + (feeds.filter(function(f){ return f.enabled !== false && f.type !== 'stalker'; }).map(function(f){ return f.name || f.id; }).join(', ') || 'None') })
     ]));
 
     // Favourites

@@ -10,7 +10,7 @@ final class LiveGuideCache
         $revision = [];
         foreach (['live_station','live_iptv','live_iptv_status','live_tvstudio','settings','live_epg_revision'] as $name) $revision[] = \Vaultcast\Repository::revision($name);
         $identity = ($viewer['role'] ?? '') === 'admin' ? ['admin'] : [$viewer['id'] ?? $viewer['user_id'] ?? '',$viewer['username'] ?? '',$viewer['role'] ?? ''];
-        $key = 'live-guide-v3|' . hash('sha256', json_encode([$hours,$slim,$identity,$revision]));
+        $key = 'live-guide-v4|' . hash('sha256', json_encode([$hours,$slim,$identity,$revision]));
         $data = \Vaultcast\Repository::cacheGet($key);
         if ($data === null) {
             // Compact builds retain a short programme window for advancing now/next.
