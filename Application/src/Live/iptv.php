@@ -1165,8 +1165,50 @@ function iptv_lineup_logo_allowed(string $url): bool {
     return false;
 }
 
+// Preparing a large combined playlist and XMLTV index belongs in the maintenance worker.
+function iptv_guide_cache_signature(array $state): string {
+    $parts = ['v1', \Vaultcast\Repository::revision('live_iptv')];
+    foreach (iptv_live_feeds($state) as $feed) {
+        $file = iptv_cache_path_feed($feed['id']);
+        clearstatcache(true, $file);
+        $parts[] = [$feed['id'], is_file($file) ? filemtime($file) : 0, is_file($file) ? filesize($file) : 0];
+    }
+    $file = STREAM_DATA . '/live/epg_cache/favourites.json';
+    clearstatcache(true, $file);
+    $parts[] = is_file($file) ? [filemtime($file), filesize($file)] : [];
+    return hash('sha256', json_encode($parts));
+}
+function iptv_guide_cache_dir(): string {
+    $dir = STREAM_DATA . '/live/iptv_cache/guide';
+    if (!is_dir($dir)) @mkdir($dir, 0775, true);
+    return $dir;
+}
+function iptv_guide_cache_write(string $path, array $data): void {
+    $tmp = $path . '.' . bin2hex(random_bytes(5)) . '.tmp';
+    $json = json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    if ($json === false || file_put_contents($tmp, $json, LOCK_EX) === false || !@rename($tmp, $path)) {
+        @unlink($tmp);
+        throw new RuntimeException('Could not save the IPTV guide cache.');
+    }
+}
+function iptv_guide_lineup(array $state): array {
+    $dir = iptv_guide_cache_dir();
+    $meta = is_file($dir . '/ready.json') ? json_decode((string)@file_get_contents($dir . '/ready.json'), true) : null;
+    if (is_array($meta) && ($meta['signature'] ?? '') === iptv_guide_cache_signature($state)) {
+        $data = json_decode((string)@file_get_contents($dir . '/lineup.json'), true);
+        if (is_array($data)) {
+            if (time() - (int)($meta['nearAt'] ?? 0) > 1800) LiveGuideCache::queueIptvPrepare();
+            return $data;
+        }
+    }
+    try { LiveGuideCache::queueIptvPrepare(); } catch (Throwable $ignored) {}
+    return [];
+}
+
 function iptv_lineup_channels($state = null) {
     if ($state === null) $state = iptv_load();
+    // Playback and logo requests also reuse the prepared lineup.
+    if (PHP_SAPI !== 'cli') return iptv_guide_lineup($state);
     $start = (int)$state['numberStart'];
     $out = array();
     $n = 0;
