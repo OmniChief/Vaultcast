@@ -65,7 +65,7 @@ final class LiveGuideCache
         } finally { flock($lock, LOCK_UN); fclose($lock); }
     }
 
-    public static function queueEpg(bool $force = false): array
+    public static function queueEpg(bool $force = false, bool $settingsChanged = false): array
     {
         $dir=STREAM_DATA . '/runtime'; if(!is_dir($dir)) @mkdir($dir,0775,true);
         $lock=@fopen($dir . '/epg-queue.lock','c');
@@ -75,7 +75,9 @@ final class LiveGuideCache
             $last=\Vaultcast\Repository::document('epg-refresh-job',[]);
             $job=!empty($last['id'])?\Vaultcast\Repository::document('maintenance-job:' . $last['id'],[]):[];
             if(in_array($job['status']??'',['queued','running'],true)) return ['ok'=>true,'queued'=>true,'job'=>$job];
-            if (!$force && time()-(int)($last['at']??0)<300) return ['ok'=>true,'queued'=>false,'retry_after'=>300];
+            $backoff = ($job['status'] ?? '') === 'failed' ? 21600 : 300;
+            if (!$force && !$settingsChanged && time()-(int)($last['at']??0)<$backoff)
+                return ['ok'=>true,'queued'=>false,'retry_after'=>$backoff];
             // Also back off when starting the worker fails, rather than retrying on every view.
             \Vaultcast\Repository::putDocument('epg-refresh-job',['at'=>time()]);
             $result=Maintenance::start('epg',$force ? 'Requested EPG refresh' : 'Stale cached EPG',$force ? 'force' : null);

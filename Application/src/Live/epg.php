@@ -200,6 +200,25 @@ function epg_index_xmltv($path, $wanted, $fromMs, $toMs) {
     $reader->close();return $programs;
 }
 
+// Index large IPTV guides in a bounded streaming worker, away from web requests.
+function epg_index_bounded(string $path, array $wanted, int $from, int $to, string $wantedFile): array {
+    $node = Process::nodeBinary();
+    $worker = STREAM_ROOT . '/src/Workers/iptv-epg-index.js';
+    $target = $wantedFile . '.' . bin2hex(random_bytes(5)) . '.json';
+    try {
+        if ($node && is_file($worker)) {
+            $ack = Process::capture([$node, $worker, $path, $wantedFile, $target, (string)$from, (string)$to], 180);
+            if ($ack === "indexed\n" && is_file($target)) {
+                $data = json_decode((string)file_get_contents($target), true);
+                if (is_array($data)) return $data;
+            }
+        }
+        // Keep the compatibility parser for small guides only.
+        if (filesize($path) <= 8 * 1024 * 1024) return epg_index_xmltv($path, $wanted, $from, $to);
+        throw new RuntimeException('The large XMLTV guide could not be indexed within the memory limit. Previous guide data was retained.');
+    } finally { @unlink($target); }
+}
+
 /**
  * Build Stalker-only fallback indexes from the UK and US Open EPG guides.
  * Streaming reads and a short window keep the generated index small on a NAS.
@@ -379,15 +398,21 @@ function epg_refresh_locked($force) {
     $from = $now - 3600000;
     $to = $now + 48 * 3600000;
     $programsById = array();
-    foreach ($fetched as $f) {
-        // Open EPG is indexed separately for on-demand Stalker channels, not IPTV favourites.
-        if(in_array((string)($f['url']??''),$openSources,true))continue;
-        $chunk = epg_index_xmltv($f['path'], $wanted, $from, $to);
-        foreach ($chunk as $cid => $list) {
-            if (!isset($programsById[$cid])) $programsById[$cid] = array();
-            $programsById[$cid] = array_merge($programsById[$cid], $list);
+    $wantedFile = epg_cache_dir() . '/wanted-' . bin2hex(random_bytes(8)) . '.json';
+    $wantedJson = json_encode(array_map('strval', array_keys($wanted)));
+    if ($wantedJson === false || file_put_contents($wantedFile, $wantedJson, LOCK_EX) === false)
+        throw new RuntimeException('Could not stage the IPTV guide selection.');
+    try {
+        foreach ($fetched as $f) {
+            if (in_array((string)($f['url'] ?? ''), $openSources, true)) continue;
+            $chunk = epg_index_bounded($f['path'], $wanted, $from, $to, $wantedFile);
+            foreach ($chunk as $cid => $list) {
+                if (!isset($programsById[$cid])) $programsById[$cid] = array();
+                $programsById[$cid] = array_merge($programsById[$cid], $list);
+            }
+            unset($chunk);
         }
-    }
+    } finally { @unlink($wantedFile); }
     $slim = array();
     $portalPrograms = [];
     $failedPortalFeeds = [];

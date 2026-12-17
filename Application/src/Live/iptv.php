@@ -899,7 +899,7 @@ function iptv_update_meta($incoming) {
     }
     iptv_save($state);
     if ($oldGuideSettings !== [iptv_live_feeds($state), $state['epgUrls']]) {
-        try { LiveGuideCache::queueEpg(true); }
+        try { LiveGuideCache::queueEpg(false, true); }
         catch (Throwable $error) { error_log('Could not queue IPTV guide refresh.'); }
     }
     if(isset($incoming['feeds']))StalkerCatalogues::connectionsChanged($oldFeeds,$state['feeds']);
