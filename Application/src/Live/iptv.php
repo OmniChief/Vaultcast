@@ -433,6 +433,7 @@ function iptv_parse_m3u_lines(iterable $lines) {
             $tvgId = iptv_attr($line, 'tvg-id');
             $logo = iptv_attr($line, 'tvg-logo');
             $group = iptv_attr($line, 'group-title');
+            $country = iptv_attr($line, 'tvg-country');
             $ua = iptv_attr($line, 'http-user-agent');
             $ref = iptv_attr($line, 'http-referrer');
             if ($ref === '') $ref = iptv_attr($line, 'referrer');
@@ -446,6 +447,7 @@ function iptv_parse_m3u_lines(iterable $lines) {
             $pending = array(
                 'id' => $channelId !== '' ? $channelId : ('stream-' . substr(sha1($name . $logo), 0, 10)),
                 'tvgId' => $tvgId,
+                'country' => $country,
                 'feed' => $feed,
                 'name' => $name,
                 'logo' => $logo,
@@ -476,9 +478,11 @@ function iptv_parse_m3u_lines(iterable $lines) {
 
 /** ISO country from tvg-country or the iptv-org tvg-id suffix (BBCOne.uk@HD -> UK). */
 function iptv_channel_country($ch, $line = '') {
-    $c = isset($ch['country']) ? $ch['country'] : '';
-    if ($c === '' && preg_match('/\.([a-z]{2})$/i', (string)$ch['id'], $m)) $c = $m[1];
-    $c = strtoupper(substr(trim(explode(';', (string)$c)[0]), 0, 8));
+    $c = strtoupper(trim(explode(';', (string)($ch['country'] ?? ''))[0]));
+    if (!preg_match('/^(?:[A-Z]{2}|INT)$/D', $c)) {
+        $id = explode('@', (string)($ch['tvgId'] ?? $ch['id'] ?? ''), 2)[0];
+        $c = preg_match('/\.([a-z]{2})$/i', $id, $m) ? strtoupper($m[1]) : '';
+    }
     return $c === 'UK' ? 'GB' : $c;
 }
 
@@ -511,7 +515,7 @@ function iptv_playlist_index(string $raw, bool $forceRefresh): array {
         $index=json_decode((string)@file_get_contents($path),true);
         return is_array($index) && ($index['sig']??'')===$sig && isset($index['channels'],$index['epgUrls'])?$index:null;
     };
-    $sig=filemtime($raw).':'.filesize($raw);
+    $sig='v2:'.filemtime($raw).':'.filesize($raw);
     if(!$forceRefresh && ($index=$read($sig))!==null)return $index;
 
     $lock=@fopen($path.'.lock','c');
@@ -519,7 +523,7 @@ function iptv_playlist_index(string $raw, bool $forceRefresh): array {
     $temporary=$path.'.'.bin2hex(random_bytes(6)).'.tmp';
     try {
         clearstatcache(true,$raw);
-        $sig=filemtime($raw).':'.filesize($raw);
+        $sig='v2:'.filemtime($raw).':'.filesize($raw);
         if(!$forceRefresh && ($index=$read($sig))!==null)return $index;
 
         $worker=STREAM_ROOT.'/src/Workers/playlist-index.js';
@@ -527,7 +531,7 @@ function iptv_playlist_index(string $raw, bool $forceRefresh): array {
         if($node!==null){
             $ack=Process::capture([$node,$worker,$raw,$temporary,$sig],60);
             clearstatcache(true,$raw);
-            $currentSig=filemtime($raw).':'.filesize($raw);
+            $currentSig='v2:'.filemtime($raw).':'.filesize($raw);
             if($ack==="indexed\n" && $sig===$currentSig && @rename($temporary,$path) && ($index=$read($sig))!==null)return $index;
             $sig=$currentSig;
             @unlink($temporary);
@@ -769,6 +773,7 @@ function iptv_normalize_channel($incoming) {
     return array(
         'id' => $id,
         'tvgId' => $tvgId,
+        'country' => iptv_channel_country(['country' => $incoming['country'] ?? '', 'tvgId' => $tvgId, 'id' => $id]),
         'epgId' => mb_substr(trim((string)($incoming['epgId'] ?? '')),0,240),
         'feed' => isset($incoming['feed']) ? $incoming['feed'] : '',
         'sourceFeedId' => isset($incoming['sourceFeedId']) ? $incoming['sourceFeedId'] : '',
@@ -1078,6 +1083,7 @@ function iptv_lineup_channels($state = null) {
         $out[] = array(
             'id' => $ch['id'],
             'tvgId' => isset($ch['tvgId']) ? $ch['tvgId'] : '',
+            'country' => iptv_channel_country($ch),
             'epgId' => $ch['epgId'] ?? '',
             'number' => $start + $n,
             'name' => $ch['name'],

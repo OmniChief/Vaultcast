@@ -3446,3 +3446,7 @@ html[data-motion="reduced"] .vca-overall span,html[data-motion="reduced"] .vca-b
   .iptv-category-menu h3 { display:none; }
   .iptv-category-button { flex:none; white-space:nowrap; }
 }
+
+
+.iptv-country-picker { display:flex; align-items:center; gap:12px; padding:8px var(--gutter) 16px; color:var(--text); font-weight:600; }
+.iptv-country-picker select { min-width:min(250px, 65vw); max-width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:10px; color:var(--text); background:var(--panel, #202337); font:inherit; }

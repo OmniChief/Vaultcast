@@ -5825,7 +5825,7 @@ try {
 
 
   /* ------------------------------ Live ------------------------------ */
-  var live = { guide:null, iptv:null, sources:{}, category:null, page:0, pageFilter:'', guidePages:{}, loadedSlim:false, busySlim:false, request:0, loadedAt:0, rev:0, loadedRev:-1, busyRev:-1, filter:'', refreshTimer:null, tickTimer:null, busy:null, lastPaint:0 };
+  var live = { guide:null, iptv:null, sources:{}, country:null, category:null, page:0, pageFilter:'', guidePages:{}, loadedSlim:false, busySlim:false, request:0, loadedAt:0, rev:0, loadedRev:-1, busyRev:-1, filter:'', refreshTimer:null, tickTimer:null, busy:null, lastPaint:0 };
   var LIVE_BASE = BASE + 'live/';
   /* Live backend is reached through /media/api/live/<action> (api/live_bridge.php):
      public HTTPS 404s any *.php under /media/live/, LAN :9999 works either way. */
@@ -7566,22 +7566,56 @@ try {
     }else setTimeout(loadPage,0);
     return host;
   }
-  function iptvCategory(ch){
-    var group=String(ch.slogan||'').split(';')[0].trim();
-    return !group||/^(undefined|other)$/i.test(group)?'Other':group;
+  function iptvCategories(ch){
+    var seen={},groups=[];
+    String(ch.slogan||'').split(';').forEach(function(value){
+      var group=value.trim(),key=group.toLowerCase();
+      if(!group||/^(undefined|other)$/i.test(group)||seen[key])return;
+      seen[key]=true;groups.push(group);
+    });
+    return groups.length?groups:['Other'];
+  }
+  function iptvCountryCode(ch){
+    var code=String(ch.country||'').toUpperCase();
+    if(code==='UK')code='GB';
+    return /^(?:[A-Z]{2}|INT)$/.test(code)?code:'';
+  }
+  var iptvRegionNames=null;
+  function iptvCountryName(code){
+    var common={GB:'United Kingdom',US:'United States',IE:'Ireland',AU:'Australia',NZ:'New Zealand',CA:'Canada',IN:'India',INT:'International'};
+    if(!code)return 'Unknown country';
+    if(common[code])return common[code];
+    try{
+      if(!iptvRegionNames&&Intl.DisplayNames)iptvRegionNames=new Intl.DisplayNames(['en'],{type:'region'});
+      return iptvRegionNames?iptvRegionNames.of(code):code;
+    }catch(e){return code;}
   }
   function paintIptvGuideBrowser(root,channels){
-    var groups={},order=['General','Entertainment','News','Sports','Movies','Series','Kids','Documentary','Music'];
-    channels.forEach(function(c){var key='group:'+iptvCategory(c);(groups[key]||(groups[key]=[])).push(c);});
+    var countries={},groups={},order=['General','Entertainment','News','Sports','Movies','Series','Kids','Documentary','Music'];
+    channels.forEach(function(c){var key=iptvCountryCode(c);(countries[key]||(countries[key]=[])).push(c);});
+    var countryKeys=Object.keys(countries).sort(function(a,b){
+      if(a==='GB')return -1;if(b==='GB')return 1;
+      if(!a)return 1;if(!b)return -1;
+      return iptvCountryName(a).localeCompare(iptvCountryName(b));
+    });
+    if(live.pageFilter!==live.filter){
+      live.pageFilter=live.filter;live.page=0;live.country=live.filter?'__all__':null;live.category=null;
+    }
+    if(live.country===null||live.country===undefined||
+      (live.country!=='__all__'&&!Object.prototype.hasOwnProperty.call(countries,live.country))){
+      live.country=Object.prototype.hasOwnProperty.call(countries,'GB')?'GB':(countryKeys.length?countryKeys[0]:'__all__');
+      live.category=null;live.page=0;
+    }
+    var countryChannels=live.country==='__all__'?channels:(countries[live.country]||[]);
+    countryChannels.forEach(function(c){
+      iptvCategories(c).forEach(function(group){var key='group:'+group;(groups[key]||(groups[key]=[])).push(c);});
+    });
     var keys=Object.keys(groups).sort(function(a,b){
       var an=a.slice(6),bn=b.slice(6),ai=order.indexOf(an),bi=order.indexOf(bn);
       return (ai<0?99:ai)-(bi<0?99:bi)||an.localeCompare(bn);
     });
-    if(live.pageFilter!==live.filter){
-      live.pageFilter=live.filter;live.page=0;live.category=live.filter?'__all__':null;
-    }
     if(!live.category||(!groups[live.category]&&live.category!=='__all__'))live.category=keys[0]||'__all__';
-    var selected=live.category==='__all__'?channels:(groups[live.category]||[]);
+    var selected=live.category==='__all__'?countryChannels:(groups[live.category]||[]);
     live.page=Math.min(live.page,Math.max(0,Math.ceil(selected.length/IPTV_PAGE_SIZE)-1));
     var visible=selected.slice(live.page*IPTV_PAGE_SIZE,(live.page+1)*IPTV_PAGE_SIZE);
     function select(key){
@@ -7595,13 +7629,23 @@ try {
         h('span',{text:label}),h('small',{text:String(count)})
       ]);
     }
+    var countrySelect=h('select',{'aria-label':'IPTV country',onChange:function(e){
+      live.country=e.target.value==='__unknown__'?'':e.target.value;live.category=null;live.page=0;paintLive();
+      var select=document.getElementById('iptv-country-select');if(select)select.focus({preventScroll:true});
+    }},countryKeys.map(function(code){
+      return h('option',{value:code||'__unknown__',selected:live.country===code,text:iptvCountryName(code)+' · '+countries[code].length});
+    }).concat([h('option',{value:'__all__',selected:live.country==='__all__',text:'All countries · '+channels.length})]));
+    countrySelect.id='iptv-country-select';
+    // Use a stable value for channels whose country is unavailable.
+    if(live.country==='')countrySelect.value='__unknown__';
     var menu=h('nav',{className:'iptv-category-menu','aria-label':'IPTV categories'},[
       h('h3',{text:'Categories'})
     ].concat(keys.map(function(k){return categoryButton(k,k.slice(6),groups[k].length);})).concat([
-      categoryButton('__all__','All channels',channels.length)
+      categoryButton('__all__','All categories',countryChannels.length)
     ]));
     var section=h('section',{className:'live-section',id:'live-iptv'},[
-      h('div',{className:'row-head'},[h('h2',{text:'IPTV guide'}),h('span',{className:'meta',text:channels.length+' channels · '+keys.length+' categories'})])
+      h('div',{className:'row-head'},[h('h2',{text:'IPTV guide'}),h('span',{className:'meta',text:channels.length+' channels · '+countryKeys.length+' countries'})]),
+      h('label',{className:'iptv-country-picker'},[h('span',{text:'Country'}),countrySelect])
     ]);
     if(!channels.length){section.appendChild(emptyState(live.filter?'No IPTV channels match':'No IPTV channels','Manage your playlist in Live settings → IPTV.'));root.appendChild(section);return;}
     var cards=h('details',{className:'iptv-card-list'},[h('summary',{text:'Channel cards'})]);
@@ -7609,7 +7653,7 @@ try {
       if(cards.open&&cards.childElementCount===1)cards.appendChild(liveIptvGrid(visible));
     });
     var content=h('div',{className:'iptv-guide-content'},[
-      h('div',{className:'row-head'},[h('h3',{text:live.category==='__all__'?'All channels':live.category.slice(6)}),h('span',{className:'meta',text:selected.length+' channels'})]),
+      h('div',{className:'row-head'},[h('h3',{text:live.category==='__all__'?'All categories':live.category.slice(6)}),h('span',{className:'meta',text:selected.length+' channels'})]),
       iptvPageControls(selected.length),iptvPageGuide(visible),iptvPageControls(selected.length),cards
     ]);
     section.appendChild(h('div',{className:'iptv-guide-browser'},[menu,content]));

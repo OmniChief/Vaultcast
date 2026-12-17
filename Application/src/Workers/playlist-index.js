@@ -10,6 +10,7 @@ function trim(value) {
 
 const attributes = {
   'tvg-id': /tvg-id="([^"]*)"/,
+  'tvg-country': /tvg-country="([^"]*)"/,
   'tvg-logo': /tvg-logo="([^"]*)"/,
   'group-title': /group-title="([^"]*)"/,
   'http-user-agent': /http-user-agent="([^"]*)"/,
@@ -27,7 +28,8 @@ function channelInfo(line) {
   const logo = attribute('tvg-logo');
   const group = attribute('group-title');
   const id = channelId || 'stream-' + createHash('sha1').update(name + logo).digest('hex').slice(0, 10);
-  const country = (id.match(/\.([a-z]{2})$/i)?.[1] || '').toUpperCase();
+  const declared = trim(attribute('tvg-country').split(';')[0]).toUpperCase();
+  const country = (/^(?:[A-Z]{2}|INT)$/.test(declared) ? declared : (channelId.match(/\.([a-z]{2})$/i)?.[1] || '').toUpperCase());
   return {
     id,
     tvgId,
