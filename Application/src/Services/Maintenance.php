@@ -6,7 +6,7 @@ final class Maintenance
     private static $active;
     private static $checked = 0.0;
     /** Background-only tasks started by the app itself (not listed in the maintenance UI). */
-    const INTERNAL = ['iptv-guide-prepare' => 'Prepare IPTV guide cache', 'ingest' => 'Import reviewed download', 'acquisition-tick' => 'Process due acquisition searches', 'metadata-items' => 'Prepare changed artwork and synopses'];
+    const INTERNAL = ['ingest' => 'Import reviewed download', 'acquisition-tick' => 'Process due acquisition searches', 'metadata-items' => 'Prepare changed artwork and synopses'];
     const TASKS = ['versions'=>'Check and merge DirectPlay copies','site-artwork'=>'Optimise site and theme posters (WebP)','segments'=>'Match TV / anime intros and credits, and movie credits','browse'=>'Prepare search and show summaries','search' => 'Prepare live search index', 'views' => 'Prepare browsing pages', 'epg' => 'Refresh programme guide', 'metadata' => 'Prepare artwork and synopses', 'game-metadata' => 'Refresh game posters and synopses', 'scan' => 'Scan library folders', 'collections' => 'Match collections', 'downloads' => 'Import completed downloads', 'durations' => 'Fill Live media durations', 'facts' => 'Probe new media codecs and store show guides', 'drop-cleanup' => 'Delete expired Drop files', 'calendar-episodes' => 'Refresh episode release calendars', 'age-ratings' => 'Look up age ratings for films and shows', 'smart-index' => 'Index genres, cast and resolution for smart collections', 'extras' => 'Probe trailers and extras (running times and thumbnails)', 'achievements' => 'Count achievements from past activity'];
 
     public static function runCommand(string $task, ?string $target = null): array
@@ -259,9 +259,6 @@ final class Maintenance
                 case 'views':
                     Catalogue::warmBrowseViews(); Catalogue::homeLibrary(); Collections::publicList();
                     LiveGuideCache::warm(); $job['result']=['ok'=>true]; break;
-                case 'iptv-guide-prepare':
-                    require_once STREAM_ROOT . '/src/Live/epg.php';
-                    $job['result'] = epg_prepare_iptv_guide(); break;
                 case 'epg':
                     if (empty(Store::settings()['features']['live'])) throw new RuntimeException('Live channels are disabled.');
                     require_once STREAM_ROOT . '/src/Live/epg.php';
