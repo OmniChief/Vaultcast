@@ -370,6 +370,34 @@ function epg_builtin_sources(): array {
         'US'=>'https://www.open-epg.com/files/unitedstates1.xml.gz'];
 }
 
+// Reuse existing public guide indexes without downloading or parsing XML on viewer requests.
+function epg_cached_iptv_fallback(array $channels): array {
+    $node = Process::nodeBinary();
+    $worker = STREAM_ROOT . '/src/Workers/iptv-cached-guide.js';
+    if (!$node || !is_file($worker)) return [];
+    $selected = [];
+    foreach ($channels as $ch) {
+        if (!empty($ch['epgId']) || empty($ch['id']) || empty($ch['name'])) continue;
+        $country = iptv_channel_country($ch);
+        if (!in_array($country, ['GB','US'], true)) continue;
+        $selected[] = ['id'=>(string)$ch['id'], 'name'=>(string)$ch['name'],
+            'country'=>$country, 'xmltvId'=>(string)($ch['tvgId'] ?? '')];
+    }
+    if (!$selected) return [];
+    $base = epg_cache_dir() . '/iptv-fallback-' . bin2hex(random_bytes(8));
+    try {
+        $json = json_encode($selected, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json === false || file_put_contents($base . '.input', $json, LOCK_EX) === false) return [];
+        $ack = Process::capture([$node, $worker, epg_cache_dir(), $base . '.input', $base . '.output'], 90);
+        if ($ack !== "indexed\n" || !is_file($base . '.output')) return [];
+        $data = json_decode((string)file_get_contents($base . '.output'), true);
+        return is_array($data) ? $data : [];
+    } finally {
+        @unlink($base . '.input');
+        @unlink($base . '.output');
+    }
+}
+
 function epg_refresh_locked($force) {
     $iptv = iptv_load();
     // Stalker Open EPG sources are managed automatically. Preserve any user IPTV guides.
@@ -435,24 +463,6 @@ function epg_refresh_locked($force) {
         catch (RuntimeException $e) { $errors[] = ['url'=>$feed['url'],'error'=>$e->getMessage()];$failedPortalFeeds[$feed['id']]=true; }
     }
     $previousPortalGuide = $failedPortalFeeds ? epg_load_iptv_index() : [];
-    foreach (array_merge($iptv['channels'], iptv_automatic_lineup($iptv)) as $ch) {
-        $list = epg_pick_for_channel($programsById, $ch);
-        if (empty($ch['epgId']) && isset($portalPrograms[$ch['id']])) $list = $portalPrograms[$ch['id']];
-        if (!$list && isset($failedPortalFeeds[$ch['sourceFeedId'] ?? ''])) $list = $previousPortalGuide['programs'][$ch['id']] ?? [];
-        // dedupe by start
-        $seen = array();
-        $deduped = array();
-        foreach ($list as $p) {
-            $k = $p['startUnix'] . ':' . $p['title'];
-            if (isset($seen[$k])) continue;
-            $seen[$k] = true;
-            $deduped[] = $p;
-        }
-        usort($deduped, function ($a, $b) { return $a['startUnix'] - $b['startUnix']; });
-        $slim[$ch['id']] = $deduped;
-        if (!empty($ch['tvgId'])) $slim[$ch['tvgId']] = $deduped;
-    }
-    epg_build_channel_catalogue(false);
     // Re-index only as part of the normal guide refresh, not Stalker browsing.
     $stalkerOpenEpg=[];
     foreach($openSources as $country=>$url)$stalkerOpenEpg[$country]=['status'=>'download_failed','channelsWithProgrammes'=>0];
@@ -469,6 +479,33 @@ function epg_refresh_locked($force) {
             error_log('Open EPG Stalker fallback index: '.$error->getMessage());
         }
     }
+    $fallbackChannels = [];
+    foreach (array_merge($iptv['channels'], iptv_automatic_lineup($iptv)) as $ch) {
+        if (empty($ch['sourceFeedId']) || !isset($lineupByFeed[$ch['sourceFeedId']])) {
+            if (!epg_pick_for_channel($programsById, $ch)) $fallbackChannels[] = $ch;
+        }
+    }
+    $cachedIptvPrograms = epg_cached_iptv_fallback($fallbackChannels);
+
+    foreach (array_merge($iptv['channels'], iptv_automatic_lineup($iptv)) as $ch) {
+        $list = epg_pick_for_channel($programsById, $ch);
+        if (empty($ch['epgId']) && isset($portalPrograms[$ch['id']])) $list = $portalPrograms[$ch['id']];
+        if (!$list && isset($cachedIptvPrograms[$ch['id']])) $list = $cachedIptvPrograms[$ch['id']];
+        if (!$list && isset($failedPortalFeeds[$ch['sourceFeedId'] ?? ''])) $list = $previousPortalGuide['programs'][$ch['id']] ?? [];
+        // dedupe by start
+        $seen = array();
+        $deduped = array();
+        foreach ($list as $p) {
+            $k = $p['startUnix'] . ':' . $p['title'];
+            if (isset($seen[$k])) continue;
+            $seen[$k] = true;
+            $deduped[] = $p;
+        }
+        usort($deduped, function ($a, $b) { return $a['startUnix'] - $b['startUnix']; });
+        $slim[$ch['id']] = $deduped;
+        if (!empty($ch['tvgId']) && $deduped && empty($slim[$ch['tvgId']])) $slim[$ch['tvgId']] = $deduped;
+    }
+    epg_build_channel_catalogue(false);
     $indexPath = epg_cache_dir() . '/favourites.json';
     $tempPath=$indexPath.'.'.bin2hex(random_bytes(4));
     $encoded = json_encode(array(
@@ -618,7 +655,9 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
     }
     foreach ($iptvChannels as $ch) {
         $programs = array();
-        if (!empty($index['programs'][$ch['id']])) {
+        if (!empty($ch['epgId']) && !empty($index['programs'][$ch['epgId']])) {
+            $programs = $index['programs'][$ch['epgId']];
+        } elseif (!empty($index['programs'][$ch['id']])) {
             $programs = $index['programs'][$ch['id']];
         } elseif (!empty($ch['tvgId']) && !empty($index['programs'][$ch['tvgId']])) {
             $programs = $index['programs'][$ch['tvgId']];

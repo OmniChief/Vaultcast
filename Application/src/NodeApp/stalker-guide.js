@@ -404,4 +404,36 @@ async function guidePage(root, feed, opts, expired, decode, signal) {
   await cache(root, cacheKey, result, 180);
   return result;
 }
-module.exports = { guidePage, guideNameMaps };
+// Reuse the already indexed public guides for IPTV channels without an XMLTV match.
+async function cachedIptvGuide(directory, channels) {
+  const result = Object.create(null);
+  const time = Math.floor(Date.now() / 1000);
+  const decode = value => value;
+  for (const region of ['GB', 'GB-freeview', 'US']) {
+    const selected = channels.filter(c => c.country === region.slice(0, 2) && !result[c.id]);
+    if (!selected.length) continue;
+    const index = await readIndex(join(directory, 'stalker-open-' + region.toLowerCase() + '.json'), decode);
+    try {
+      if (index.status || !(Number(index.updatedAt) > time - 86400)) continue;
+      const memo = new Map();
+      for (const channel of selected) {
+        const key = JSON.stringify([channel.name, channel.xmltvId]);
+        if (!memo.has(key)) {
+          const rows = await candidatesFor(index, channel, decode);
+          memo.set(key, rows.filter(e => e && validTime(e.start, e.end, time)).slice(0, 60).map(e => ({
+            ...e, startUnix: e.start * 1000, endUnix: e.end * 1000,
+            subtitle: e.description || '', kind: 'epg',
+            source: region === 'GB-freeview' ? 'freeview' : 'open-epg',
+          })));
+        }
+        const rows = memo.get(key);
+        if (rows.length) result[channel.id] = rows;
+      }
+    } finally {
+      await index.close?.();
+    }
+  }
+  return result;
+}
+
+module.exports = { guidePage, guideNameMaps, cachedIptvGuide };
