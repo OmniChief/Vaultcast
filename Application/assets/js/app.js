@@ -6602,7 +6602,25 @@ try {
       var favourite=stalkerVodFavouriteButton(item,item.showName?'series':'vod',feed),tmdbCard=null,tmdbPoster=tmdbInfo&&tmdbInfo.poster||item.poster;
       if(tmdbInfo&&tmdbInfo.found){var facts=[tmdbInfo.year,tmdbInfo.genres&&tmdbInfo.genres.join(', '),tmdbInfo.runtime?tmdbInfo.runtime+' min':'',tmdbInfo.rating?'★ '+Number(tmdbInfo.rating).toFixed(1):'',tmdbInfo.director&&tmdbInfo.director.length?'Directed by '+tmdbInfo.director.join(', '):'',tmdbInfo.cast&&tmdbInfo.cast.length?'Cast: '+tmdbInfo.cast.join(', '):''].filter(Boolean).join(' · ');tmdbCard=h('section',{className:'stalker-tmdb-metadata'},[h('h2',{text:tmdbInfo.title||'TMDB details'}),facts?h('p',{className:'muted',text:facts}):null,tmdbInfo.overview?h('p',{text:tmdbInfo.overview}):null,h('a',{href:tmdbInfo.url,target:'_blank',rel:'noopener',text:'View on TMDB'})]);}
       else if(tmdbPending)tmdbCard=h('p',{className:'muted',text:'Looking up title details on TMDB…'});
-      hero.replaceChildren(h('div',{className:'stalker-vod-detail-poster'},[tmdbPoster?h('img',{src:tmdbPoster,alt:'',onError:function(e){e.target.remove();}}):h('span',{text:item.name.slice(0,1).toUpperCase()})]),h('div',{className:'stalker-vod-detail-copy'},[h('span',{className:'eyebrow',text:'Stalker provider video'}),h('h1',{text:item.name}),item.year?h('p',{className:'muted',text:item.year}):null,navButtons,sourceControls,lookupNote,h('div',{className:'row-actions'},[favourite,watchButton,download,addLibrary,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})]),tmdbCard,item.description?h('p',{className:'muted',text:'Provider description: '+item.description}):null,stalkerVodMetadata(item),h('p',{className:'muted',text:'Add to library saves to your server and ingest inbox. Download prepares a video file to save on this device.'})]));
+      // Keep one metadata card. Provider fields are a fallback when TMDB has no match.
+      if(!tmdbCard&&!tmdbPending){
+        var providerMetadata=stalkerVodMetadata(item);
+        if(item.description||providerMetadata.children.length){
+          tmdbCard=h('section',{className:'stalker-tmdb-metadata'},[
+            h('h2',{text:'Provider details'}),
+            item.description?h('p',{text:item.description}):null,
+            providerMetadata.children.length?providerMetadata:null
+          ]);
+        }
+      }
+      hero.replaceChildren(
+        h('div',{className:'stalker-vod-detail-poster'},[tmdbPoster?h('img',{src:tmdbPoster,alt:'',onError:function(e){e.target.remove();}}):h('span',{text:item.name.slice(0,1).toUpperCase()})]),
+        h('div',{className:'stalker-vod-detail-copy'},[
+          h('h1',{text:item.name}),navButtons,sourceControls,lookupNote,
+          h('div',{className:'row-actions'},[favourite,watchButton,download,addLibrary,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})]),
+          tmdbCard
+        ])
+      );
     }
     function normalizedVodTitle(value){
       var name=String(value||'').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').trim();
