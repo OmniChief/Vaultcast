@@ -3459,3 +3459,10 @@ html.tv-remote-device .live-player:fullscreen .lp-controls > .lp-zap,
 html.tv-remote-device .live-player:-webkit-full-screen .lp-controls > .lp-zap {
   display: inline-flex;
 }
+
+/* webOS can report fullscreen inconsistently. Idle state applies in both views. */
+html.tv-remote-device .live-player.idle .lp-chrome {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+html.tv-remote-device .live-player:focus { outline: none; }

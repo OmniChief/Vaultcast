@@ -8533,17 +8533,25 @@ try {
       }
     });
 
+    var hidingControls=false, lastPointer=null;
     function wake(){
+      if(hidingControls)return;
       overlay.classList.remove('idle');
+      if(tvSelectPicker)overlay.removeAttribute('tabindex');
       clearTimeout(lp.idleT);
-      var fs=document.fullscreenElement||document.webkitFullscreenElement;
-      var full=!!(fs&&(fs===overlay||overlay.contains(fs)));
-      if(tvSelectPicker&&!full)return;
       lp.idleT = setTimeout(function(){
-        if (!overlay.isConnected || lp.guideOpen || lp.epgOpen || video.paused) return;
-        // Fullscreen controls should disappear even after a button was clicked.
-        if (overlay.contains(document.activeElement) && document.activeElement.blur) document.activeElement.blur();
-        overlay.classList.add('idle');
+        if (!overlay.isConnected || lp.guideOpen || lp.epgOpen || (!tvSelectPicker&&video.paused)) return;
+        if(tvSelectPicker){
+          // Keep a reachable focus target while the controls are hidden.
+          hidingControls=true;
+          overlay.classList.add('idle');
+          overlay.setAttribute('tabindex','0');
+          if(overlay.contains(document.activeElement))overlay.focus({preventScroll:true});
+          hidingControls=false;
+        }else{
+          if (overlay.contains(document.activeElement) && document.activeElement.blur) document.activeElement.blur();
+          overlay.classList.add('idle');
+        }
       }, tvSelectPicker?5000:3500);
     }
     overlay._wakeTvControls=wake;
@@ -8554,10 +8562,22 @@ try {
       document.removeEventListener('fullscreenchange',fullscreenChanged);
       document.removeEventListener('webkitfullscreenchange',fullscreenChanged);
     };
-    overlay.addEventListener('focusin',wake);
+    overlay.addEventListener('focusin',function(event){
+      if(hidingControls)return;
+      var reveal=tvSelectPicker&&event.target===overlay&&overlay.classList.contains('idle');
+      wake();
+      if(reveal){var first=overlay.querySelector('.lp-controls button:not([disabled])');if(first)first.focus({preventScroll:true});}
+    });
     overlay.addEventListener('pointerdown',wake);
-    overlay.addEventListener('mousemove', wake);
-    overlay.addEventListener('touchstart', wake, { passive:true });
+    overlay.addEventListener('mousemove',function(event){
+      if(!tvSelectPicker){wake();return;}
+      var point=[event.screenX,event.screenY];
+      if(lastPointer&&Math.hypot(point[0]-lastPointer[0],point[1]-lastPointer[1])<8)return;
+      lastPointer=point;
+      wake();
+    });
+    overlay.addEventListener('touchstart',wake,{passive:true});
+    video.addEventListener('playing',wake);
     lp.keyH = function(e){
       if (!document.getElementById('player-overlay')) return;
       if(overlay.classList.contains('player-mini'))return;
@@ -18055,14 +18075,16 @@ function viewCollectionDetail(){
       // TV playback keeps arrows in spatial navigation; focused sliders own Left/Right.
       var tvPlayer=tvRemotePlayer(player);
       var fs=document.fullscreenElement||document.webkitFullscreenElement;
-      if(direction&&tvPlayer&&player.classList.contains('live-player')&&fs&&(fs===player||player.contains(fs))){
-        var wasIdle=player.classList.contains('idle');
-        if(player._wakeTvControls)player._wakeTvControls();
-        if(wasIdle){
+      if(tvPlayer&&player.classList.contains('live-player')){
+        var full=!!(fs&&(fs===player||player.contains(fs)));
+        var inPlayer=player.contains(event.target)||event.target===player;
+        if((direction||['Enter','Select','Accept'].indexOf(event.key)>=0)&&player.classList.contains('idle')&&(full||inPlayer)){
+          if(player._wakeTvControls)player._wakeTvControls();
           var first=player.querySelector('.lp-controls button:not([disabled])');
           if(first)first.focus({preventScroll:true});
           event.preventDefault();event.stopPropagation();return;
         }
+        if(direction&&(full||inPlayer)&&player._wakeTvControls)player._wakeTvControls();
       }
       // The select picker owns its D-pad until OK or Back closes it.
       if(document.querySelector('.tv-select-picker'))return;
