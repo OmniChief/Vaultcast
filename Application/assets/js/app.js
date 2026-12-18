@@ -5837,7 +5837,7 @@ try {
     var suffix = action + (params ? '?' + String(params).replace(/^&/, '') : '');
     var options = { credentials:'same-origin', cache:'no-store' };
     var provider = ['xtream_connections','xtream_categories','xtream_browse','xtream_guide','xtream_import_status','stalker','stalker_catalogue_status',
-      'stalker_update_status','stalker_offline','stalker_vod_catalogue','stalker_vod_detail','stalker_browse','stalker_countries',
+      'stalker_update_status','stalker_offline','stalker_vod_catalogue','stalker_vod_detail','stalker_vod_versions','stalker_browse','stalker_countries',
       'stalker_live_matches','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel','stalker_live_fields',
       'stalker_epg_fields','stalker_vod_fields','stalker_vod_probe','stalker_art'].indexOf(action) >= 0;
     var request = fetch((provider ? viewingApi + '/live/' : LIVE_API) + suffix, options);
@@ -6469,7 +6469,7 @@ try {
     audioSelect.onchange=function(){var index=Number(audioSelect.value);if(usingStreamAudio&&stream&&Number.isInteger(stream.audioTrack))stream.audioTrack=index;else if(video.audioTracks&&video.audioTracks[index]){for(var i=0;i<video.audioTracks.length;i++)video.audioTracks[i].enabled=i===index;}};
     subtitleSelect.onchange=function(){var index=Number(subtitleSelect.value);if(usingStreamSubtitles&&stream&&Number.isInteger(stream.subtitleTrack))stream.subtitleTrack=index;else{var tracks=Array.from(video.textTracks||[]).filter(function(track){return track.kind==='subtitles'||track.kind==='captions';});tracks.forEach(function(track,i){track.mode=i===index?'showing':'disabled';});}};
     ['addtrack','removetrack','change'].forEach(function(event){if(video.audioTracks)video.audioTracks.addEventListener(event,function(){refreshTracks(stream);});if(video.textTracks)video.textTracks.addEventListener(event,function(){refreshTracks(stream);});});
-    var playbackTimer=null;
+    var playbackTimer=null,nativeWatch=null,lastPosition=0,lastProgress=Date.now();
     function clearPlaybackTimer(){clearTimeout(playbackTimer);playbackTimer=null;}
     function armPlaybackTimer(){
       if(playbackTimer||!alive)return;
@@ -6490,7 +6490,7 @@ try {
     addCentrePlay(frame,video,play);
     function cleanupProvider(){
       if(!alive)return;alive=false;
-      clearPlaybackTimer();
+      clearPlaybackTimer();clearInterval(nativeWatch);nativeWatch=null;
       if(frame._removeBarHandlers)frame._removeBarHandlers();
       if(heartbeat)clearInterval(heartbeat);heartbeat=null;
       window.removeEventListener('pagehide',cleanupProvider);
@@ -6536,6 +6536,17 @@ try {
       playbackFailed(message||'The provider video could not be decoded by this browser.');
     }
     video.addEventListener('error',function(){handleVideoFailure();});
+    if(tvSelectPicker){
+      nativeWatch=setInterval(function(){
+        if(!alive||!frame.isConnected)return;
+        if(video.error){handleVideoFailure('The TV reported a playback error.');return;}
+        var position=Number(video.currentTime)||0;
+        if(position!==lastPosition){lastPosition=position;lastProgress=Date.now();}
+        else if(!video.paused&&!video.ended&&Date.now()-lastProgress>45000){
+          lastProgress=Date.now();handleVideoFailure('The TV stream stopped responding.');
+        }
+      },2000);
+    }
     attachIptvStream(video,source,streamOptions);
     video.addEventListener('loadedmetadata',function(){if(!stream)refreshTracks(null);});
     host.scrollIntoView({block:'nearest',behavior:'smooth'});
@@ -6563,6 +6574,21 @@ try {
     function watch(e){
       var button=e.currentTarget,mine=++attempt,serial=0,checking=false,finished=false;
       var tried=new Set(),activeFeed=feed,activeId=itemId;
+      // A TV reload or deep link may have no catalogue-card source list.
+      // Recover versions from the shared server catalogue before declaring failure.
+      function boundedRequest(promise,ms){
+        return new Promise(function(resolve,reject){
+          var timer=setTimeout(function(){reject(new Error('The provider did not respond in time.'));},ms);
+          Promise.resolve(promise).then(function(value){clearTimeout(timer);resolve(value);},function(error){clearTimeout(timer);reject(error);});
+        });
+      }
+      var versionLookup=boundedRequest(liveApi('stalker_vod_versions','feed='+encodeURIComponent(feed)+'&id='+encodeURIComponent(itemId)),15000)
+        .then(function(result){
+          if(!result||!result.ok||!Array.isArray(result.sources))return;
+          var merged=new Map();
+          (item.sources||[]).concat(result.sources).forEach(function(src){if(src&&src.feed&&src.id)merged.set(src.feed+'|'+src.id,src);});
+          item.sources=Array.from(merged.values());
+        }).catch(function(){});
       button.disabled=true;closePlayer();stopRadio();status.className='muted';
       function valid(){return current()&&mine===attempt&&!finished;}
       function exhausted(message){
@@ -6588,12 +6614,12 @@ try {
         var next=(item.sources||[]).find(function(src){return src&&src.feed&&src.id&&!tried.has(src.feed+'|'+src.id);});
         if(next){advance();return;}
         // Discovery can still be running when the first stream fails.
-        Promise.all([Promise.resolve(alternateLookup).catch(function(){}),
+        Promise.all([versionLookup,Promise.resolve(alternateLookup).catch(function(){}),
           Promise.resolve(item._stalkerEpisodeAlternates).catch(function(){return null;})]).then(function(results){
           if(!valid())return;
-          if(Array.isArray(results[1])&&results[1].length){
+          if(Array.isArray(results[2])&&results[2].length){
             var merged=new Map();
-            (item.sources||[]).concat(results[1]).forEach(function(src){if(src&&src.feed&&src.id)merged.set(src.feed+'|'+src.id,src);});
+            (item.sources||[]).concat(results[2]).forEach(function(src){if(src&&src.feed&&src.id)merged.set(src.feed+'|'+src.id,src);});
             item.sources=Array.from(merged.values());
           }
           advance();
@@ -6605,7 +6631,7 @@ try {
         activeFeed=sourceFeed;activeId=sourceId;tried.add(sourceFeed+'|'+sourceId);
         closePlayer();status.className='muted';status.textContent='Connecting to version '+tried.size+'...';
         function failed(message){if(valid()&&run===serial)nextSource(message);}
-        stalkerPost('stalker_play',{feed:sourceFeed,kind:sourceId.indexOf('series:')===0?'series':'vod',id:sourceId}).then(function(result){
+        boundedRequest(stalkerPost('stalker_play',{feed:sourceFeed,kind:sourceId.indexOf('series:')===0?'series':'vod',id:sourceId}),60000).then(function(result){
           if(!valid()||run!==serial)return;
           var ticketMatch=String(result.source&&result.source.url||'').match(/[?&]ticket=([a-f0-9]{32})(?:&|$)/i);
           playbackTicket=ticketMatch?ticketMatch[1]:'';

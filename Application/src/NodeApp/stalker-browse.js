@@ -258,6 +258,37 @@ async function prepareCatalogue(pool, root, feeds, kind, decode) {
   }
 }
 
+// Recover all published copies even when a TV opened a deep link without
+// the catalogue card's in-memory source list.
+async function vodVersions(pool, feeds, feed, id, expired) {
+  const match = /^vod:([^:]{1,120})$/.exec(String(id ?? ''));
+  if (!feed || !match) return { ok: true, sources: [] };
+  const seeds = await q(pool,
+    "SELECT c.id,c.tmdb_id,c.imdb_id,c.title_key,c.year FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.feed_id=? AND o.kind='vod' AND o.item_id=? AND o.config=? LIMIT 1",
+    [feed.id, match[1], configHash(feed)]);
+  if (!seeds.length) return { ok: true, sources: [] };
+  const seed = seeds[0], conditions = ['c.id=?'], args = [seed.id];
+  if (seed.tmdb_id) { conditions.push('c.tmdb_id=?'); args.push(seed.tmdb_id); }
+  if (seed.imdb_id) { conditions.push('c.imdb_id=?'); args.push(seed.imdb_id); }
+  if (seed.year && seed.title_key) {
+    conditions.push('(c.title_key=? AND c.year=?)'); args.push(seed.title_key, seed.year);
+  }
+  const rows = await q(pool,
+    "SELECT o.feed_id,o.config,o.payload,c.tmdb_id,c.imdb_id FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.kind='vod' AND o.available=1 AND (" +
+      conditions.join(' OR ') + ') LIMIT 500', args);
+  const active = new Map(feeds.filter(f => !expired(f.id)).map(f => [f.id, f]));
+  const sources = [];
+  for (const row of rows) {
+    const f = active.get(row.feed_id);
+    if (!f || configHash(f) !== row.config ||
+        (seed.tmdb_id && row.tmdb_id && String(seed.tmdb_id) !== String(row.tmdb_id)) ||
+        (seed.imdb_id && row.imdb_id && seed.imdb_id !== row.imdb_id)) continue;
+    const source = parse(row.payload);
+    if (source?.id && source.feed === f.id) sources.push({ ...source, connection: f.name });
+  }
+  return { ok: true, sources };
+}
+
 async function providerPage(pool, feed, kind, category, term, page) {
   const args = [feed.id, kind, configHash(feed)];
   let where = 's.feed_id=? AND s.kind=? AND s.config=? AND s.available=1';
@@ -445,4 +476,4 @@ async function categoryExport(root, feed, kind) {
   }
   return { ok: true, kind, selectedFeed: feed.id, categories, count: categories.length };
 }
-module.exports = { indexed, direct, categoryExport, detail, trendingCatalogue, popularCatalogue, prepareCatalogue };
+module.exports = { indexed, direct, categoryExport, detail, trendingCatalogue, popularCatalogue, prepareCatalogue, vodVersions };
