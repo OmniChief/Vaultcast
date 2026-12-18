@@ -6616,9 +6616,9 @@ try {
       hero.replaceChildren(
         h('div',{className:'stalker-vod-detail-poster'},[tmdbPoster?h('img',{src:tmdbPoster,alt:'',onError:function(e){e.target.remove();}}):h('span',{text:item.name.slice(0,1).toUpperCase()})]),
         h('div',{className:'stalker-vod-detail-copy'},[
-          h('h1',{text:item.name}),navButtons,sourceControls,lookupNote,
-          h('div',{className:'row-actions'},[favourite,watchButton,download,addLibrary,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})]),
-          tmdbCard
+          tmdbCard||h('h1',{text:item.name}),
+          navButtons,sourceControls,lookupNote,
+          h('div',{className:'row-actions'},[favourite,watchButton,download,addLibrary,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})])
         ])
       );
     }
