@@ -8536,21 +8536,39 @@ try {
     function wake(){
       overlay.classList.remove('idle');
       clearTimeout(lp.idleT);
-      if(tvSelectPicker)return;
+      var fs=document.fullscreenElement||document.webkitFullscreenElement;
+      var full=!!(fs&&(fs===overlay||overlay.contains(fs)));
+      if(tvSelectPicker&&!full)return;
       lp.idleT = setTimeout(function(){
         if (!overlay.isConnected || lp.guideOpen || lp.epgOpen || video.paused) return;
         // Fullscreen controls should disappear even after a button was clicked.
         if (overlay.contains(document.activeElement) && document.activeElement.blur) document.activeElement.blur();
         overlay.classList.add('idle');
-      }, 3500);
+      }, tvSelectPicker?5000:3500);
     }
+    overlay._wakeTvControls=wake;
+    function fullscreenChanged(){if(overlay.isConnected)wake();}
+    document.addEventListener('fullscreenchange',fullscreenChanged);
+    document.addEventListener('webkitfullscreenchange',fullscreenChanged);
+    overlay._removeFullscreenWake=function(){
+      document.removeEventListener('fullscreenchange',fullscreenChanged);
+      document.removeEventListener('webkitfullscreenchange',fullscreenChanged);
+    };
+    overlay.addEventListener('focusin',wake);
+    overlay.addEventListener('pointerdown',wake);
     overlay.addEventListener('mousemove', wake);
     overlay.addEventListener('touchstart', wake, { passive:true });
     lp.keyH = function(e){
       if (!document.getElementById('player-overlay')) return;
       if(overlay.classList.contains('player-mini'))return;
       if(e.target&&e.target.closest&&e.target.closest('.tv-select-picker'))return;
-      if(inlineHost&&!overlay.contains(document.activeElement)&&document.fullscreenElement!==overlay)return;
+      // Some remotes expose dedicated channel events. LG may reserve the
+      // physical CH buttons for the TV tuner, so on-screen controls remain available.
+      if(!vodMode&&!lp.guideOpen&&!lp.epgOpen&&!document.querySelector('.confirm-overlay,.hub-modal-backdrop')&&
+          (e.key==='ChannelUp'||e.key==='ChannelDown')){
+        e.preventDefault();e.stopPropagation();zap(e.key==='ChannelUp'?1:-1);wake();return;
+      }
+      if(inlineHost&&!overlay.contains(document.activeElement)&&document.fullscreenElement!==overlay&&document.webkitFullscreenElement!==overlay)return;
       // On TV browsers the inline video may be visually active without having
       // control focus. Keep its seek/volume/channel shortcuts off the library D-pad.
       var tvRemote=/(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent||'');
@@ -8563,8 +8581,8 @@ try {
       if (vodMode&&(k === 'ArrowLeft'||k === 'ArrowRight')) {if(Number.isFinite(video.duration)){e.preventDefault();video.currentTime=Math.max(0,Math.min(video.duration,video.currentTime+(k==='ArrowLeft'?-15:30)));}}
       else if(vodMode&&(k==='Escape')){e.preventDefault();closePlayer();}
       else if(vodMode&&(k==='g'||k==='G'||k==='e'||k==='E'||k==='l'||k==='L'||k==='ArrowUp'||k==='ArrowDown'||k==='PageUp'||k==='PageDown'))return;
-      else if (k === 'ArrowUp' || k === 'PageUp' || k === 'ChannelUp') { e.preventDefault(); if (lp.guideOpen) return; zap(-1); }
-      else if (k === 'ArrowDown' || k === 'PageDown' || k === 'ChannelDown') { e.preventDefault(); if (lp.guideOpen) return; zap(1); }
+      else if (k === 'ArrowUp' || k === 'PageUp') { e.preventDefault(); if (lp.guideOpen) return; zap(-1); }
+      else if (k === 'ArrowDown' || k === 'PageDown') { e.preventDefault(); if (lp.guideOpen) return; zap(1); }
       else if (k === ' ' && tag !== 'button') { e.preventDefault(); if (video.paused) safePlay(); else video.pause(); }
       else if (k === 'ArrowLeft') { e.preventDefault(); if (lp.ch && lp.ch.kind !== 'iptv') skipMs(-15000); }
       else if (k === 'ArrowRight') { e.preventDefault(); if (lp.ch && lp.ch.kind !== 'iptv') skipMs(30000); }
@@ -8613,6 +8631,7 @@ try {
       lp.token++;
       lp.nextRelay = null;
       clearInterval(lp.tickT); clearTimeout(lp.idleT);
+      if(overlay._removeFullscreenWake)overlay._removeFullscreenWake();
       if (lp.keyH) document.removeEventListener('keydown', lp.keyH);
       if (lp.hls) { try { lp.hls.destroy(); } catch (e) {} lp.hls = null; }
       try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e2) {}
@@ -18035,6 +18054,16 @@ function viewCollectionDetail(){
       var player=document.getElementById('player-overlay');
       // TV playback keeps arrows in spatial navigation; focused sliders own Left/Right.
       var tvPlayer=tvRemotePlayer(player);
+      var fs=document.fullscreenElement||document.webkitFullscreenElement;
+      if(direction&&tvPlayer&&player.classList.contains('live-player')&&fs&&(fs===player||player.contains(fs))){
+        var wasIdle=player.classList.contains('idle');
+        if(player._wakeTvControls)player._wakeTvControls();
+        if(wasIdle){
+          var first=player.querySelector('.lp-controls button:not([disabled])');
+          if(first)first.focus({preventScroll:true});
+          event.preventDefault();event.stopPropagation();return;
+        }
+      }
       // The select picker owns its D-pad until OK or Back closes it.
       if(document.querySelector('.tv-select-picker'))return;
       if(!direction||remoteKeepsArrow(event.target,direction)||(player&&!player.classList.contains('player-mini')&&!tvPlayer))return;

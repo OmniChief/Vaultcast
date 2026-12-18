@@ -3453,4 +3453,9 @@ html[data-motion="reduced"] .vca-overall span,html[data-motion="reduced"] .vca-b
 
 /* A selected TV slider is in adjustment mode until selected again or Back. */
 html.tv-remote-device .tv-range-editing { outline: 4px solid #65e7ff; outline-offset: 5px; }
-html.tv-remote-device .live-player.idle .lp-chrome { opacity: 1; pointer-events: auto; }
+
+/* Keep channel switching available on TVs whose remotes reserve CH keys. */
+html.tv-remote-device .live-player:fullscreen .lp-controls > .lp-zap,
+html.tv-remote-device .live-player:-webkit-full-screen .lp-controls > .lp-zap {
+  display: inline-flex;
+}
