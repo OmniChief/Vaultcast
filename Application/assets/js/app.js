@@ -8536,6 +8536,7 @@ try {
     function wake(){
       overlay.classList.remove('idle');
       clearTimeout(lp.idleT);
+      if(tvSelectPicker)return;
       lp.idleT = setTimeout(function(){
         if (!overlay.isConnected || lp.guideOpen || lp.epgOpen || video.paused) return;
         // Fullscreen controls should disappear even after a button was clicked.
@@ -8554,6 +8555,7 @@ try {
       // control focus. Keep its seek/volume/channel shortcuts off the library D-pad.
       var tvRemote=/(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent||'');
       var playerFocused=overlay.contains(document.activeElement)||document.fullscreenElement===overlay||document.webkitFullscreenElement===overlay;
+      if(tvRemote&&/^Arrow(?:Left|Right|Up|Down)$/.test(e.key))return;
       if(tvRemote&&inlineHost&&!playerFocused)return;
       var tag = (e.target && e.target.tagName || '').toLowerCase();
       if (tag === 'select'||tag === 'textarea'||(e.target&&e.target.isContentEditable)||(tag === 'input' && e.target.type !== 'range')) return;
@@ -17940,10 +17942,10 @@ function viewCollectionDetail(){
     var remoteSelector='a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary:not([tabindex="-1"]),[tabindex]:not([tabindex="-1"])';
     function remoteSelectorForPage(){var selectors=remoteSelector.split(',');return selectors.map(function(selector){return '#app .topnav '+selector;}).concat(selectors.map(function(selector){return '#app .subnav '+selector;}),selectors.map(function(selector){return '#main '+selector;})).join(',');}
     function remoteSelectorForInlinePlayer(player){return remoteSelectorForPage()+',#player-overlay.player-inline .player-bar button:not([disabled]),#player-overlay.player-inline .player-bar input[type="range"]:not([disabled])';}
-    function remoteSelectorForPlayer(){return '#player-overlay .player-close,#player-overlay .player-bar button:not([disabled]),#player-overlay .player-bar input[type="range"]:not([disabled])';}
-    function tvRemotePlayer(player){return !!(tvSelectPicker&&player&&player.classList.contains('has-player-bar')&&!player.classList.contains('player-mini'));}
+    function remoteSelectorForPlayer(){return '#player-overlay .player-close,#player-overlay .player-bar button:not([disabled]),#player-overlay .player-bar input[type="range"]:not([disabled]),#player-overlay .lp-chrome button:not([disabled]),#player-overlay .lp-chrome input:not([disabled]),#player-overlay .lp-guide button:not([disabled]),#player-overlay .lp-epg-full button:not([disabled])';}
+    function tvRemotePlayer(player){return !!(tvSelectPicker&&player&&(player.classList.contains('has-player-bar')||player.classList.contains('live-player'))&&!player.classList.contains('player-mini'));}
     function remoteTextEntry(node){var tag=(node&&node.tagName||'').toLowerCase(),type=String(node&&node.type||'text').toLowerCase();return tag==='textarea'||!!(node&&node.isContentEditable)||(tag==='input'&&['text','search','email','url','tel','password','number','date','time','datetime-local','month','week'].indexOf(type)>=0);}
-    function remoteKeepsArrow(node,direction){if(direction!=='left'&&direction!=='right')return false;if(remoteTextEntry(node))return true;return !!(node&&node.matches&&node.matches('#player-overlay .player-bar input[type="range"]'));}
+    function remoteKeepsArrow(node,direction){if(direction!=='left'&&direction!=='right')return false;return remoteTextEntry(node);}
     function remoteModal(){var dialogs=document.querySelectorAll('[role="dialog"][aria-modal="true"]');for(var i=dialogs.length-1;i>=0;i--)if(remoteVisible(dialogs[i]))return dialogs[i];return null;}
     function remoteVisible(node){
       if(!node||node.disabled||(node.closest&&node.closest('[hidden],[inert],[aria-hidden="true"]')))return false;
@@ -17960,6 +17962,17 @@ function viewCollectionDetail(){
       var pageOnly=!!miniVideo||!!(tvPlayer&&player.classList.contains('player-inline')&&!fullscreenPlayer);
       var selector=tvPlayer&&(fullscreenPlayer||!player.classList.contains('player-inline'))?remoteSelectorForPlayer():(pageOnly?(player&&player.classList.contains('player-inline')&&!fullscreenPlayer?remoteSelectorForInlinePlayer(player):remoteSelectorForPage()):remoteSelector);
       var nodes=modal?modal.querySelectorAll(remoteSelector):document.querySelectorAll(selector),origin=current&&current!==document.body&&remoteVisible(current)?current.getBoundingClientRect():null;
+      // Traverse the visible controls in order along their row. Sliders only
+      // consume arrows after the user explicitly selects them.
+      var controlBar=current&&current.closest?current.closest('#player-overlay .player-bar,#player-overlay .lp-controls'):null;
+      if(!modal&&controlBar&&(direction==='left'||direction==='right')){
+        var controls=Array.prototype.filter.call(controlBar.querySelectorAll('button:not([disabled]),input[type="range"]:not([disabled])'),remoteVisible);
+        var position=controls.indexOf(current),next=position+(direction==='right'?1:-1);
+        if(position>=0&&next>=0&&next<controls.length){
+          controls[next].focus();controls[next].scrollIntoView({block:'nearest',inline:'nearest'});return true;
+        }
+      }
+
       var closedFilter=current&&current.closest?current.closest('.stalker-filter-panel'):null;
       if(direction==='down'&&closedFilter&&!closedFilter.open){
         var firstMovie=closedFilter.parentElement&&closedFilter.parentElement.querySelector('.stalker-vod-grid .stalker-vod-card-button:not([disabled])');
@@ -17993,6 +18006,30 @@ function viewCollectionDetail(){
       if(!best)return false;
       best.focus();best.scrollIntoView({block:'nearest',inline:'nearest'});return true;
     }
+    // On a TV, select a slider to adjust it. Until selected, the D-pad
+    // moves between controls so the following buttons remain reachable.
+    function tvPlayerRange(node){return !!(node&&node.matches&&node.matches('#player-overlay .player-bar input[type="range"],#player-overlay .lp-controls input[type="range"]'));}
+    function endRangeEditing(node){if(node&&node.classList){node.classList.remove('tv-range-editing');node.removeAttribute('data-tv-editing');}}
+    document.addEventListener('keydown',function(event){
+      var node=event.target;
+      if(!tvPlayerRange(node))return;
+      var key=event.key,editing=node.hasAttribute('data-tv-editing');
+      if(['Enter','Select','Accept',' '].indexOf(key)>=0||event.keyCode===13){
+        event.preventDefault();event.stopImmediatePropagation();
+        if(editing)endRangeEditing(node);else{node.setAttribute('data-tv-editing','');node.classList.add('tv-range-editing');}
+        return;
+      }
+      if(!editing)return;
+      if(key==='ArrowLeft'||key==='ArrowRight'){
+        event.preventDefault();event.stopImmediatePropagation();
+        var step=Number(node.step)||1,min=Number(node.min)||0,max=Number(node.max)||100;
+        node.value=String(Math.max(min,Math.min(max,Number(node.value)+(key==='ArrowRight'?step:-step))));
+        node.dispatchEvent(new Event('input',{bubbles:true}));node.dispatchEvent(new Event('change',{bubbles:true}));
+      }else if(['Escape','Back','BrowserBack'].indexOf(key)>=0){
+        event.preventDefault();event.stopImmediatePropagation();endRangeEditing(node);
+      }else if(key==='ArrowUp'||key==='ArrowDown')endRangeEditing(node);
+    },true);
+    document.addEventListener('focusout',function(event){if(tvPlayerRange(event.target))endRangeEditing(event.target);},true);
     document.addEventListener('keydown',function(event){
       var directions={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'},direction=directions[event.key];
       var player=document.getElementById('player-overlay');

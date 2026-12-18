@@ -3450,3 +3450,7 @@ html[data-motion="reduced"] .vca-overall span,html[data-motion="reduced"] .vca-b
 
 .iptv-country-picker { display:flex; align-items:center; gap:12px; padding:8px var(--gutter) 16px; color:var(--text); font-weight:600; }
 .iptv-country-picker select { min-width:min(250px, 65vw); max-width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:10px; color:var(--text); background:var(--panel, #202337); font:inherit; }
+
+/* A selected TV slider is in adjustment mode until selected again or Back. */
+html.tv-remote-device .tv-range-editing { outline: 4px solid #65e7ff; outline-offset: 5px; }
+html.tv-remote-device .live-player.idle .lp-chrome { opacity: 1; pointer-events: auto; }
