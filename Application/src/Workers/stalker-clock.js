@@ -100,12 +100,15 @@ module.exports = function startStalkerWorkers(root, db) {
           await guarded.run(async pool => {
             const settings = await doc(pool, 'settings');
             if (!String(settings.posters?.tmdb_api_key || '').trim()) return;
-            const { trendingCatalogue, popularCatalogue } = require('../NodeApp/stalker-browse');
+            const { trendingCatalogue, popularCatalogue, prepareCatalogue } = require('../NodeApp/stalker-browse');
+            const { savedFeeds } = require('../NodeApp/stalker-feeds');
+            const feeds = (savedFeeds(await doc(pool, 'live_iptv')) || []).filter(feed => enabled(feed.enabled));
             for (const kind of ['vod', 'series']) {
               const rows = await q(pool, 'SELECT 1 FROM vaultcast_stalker_library WHERE kind=? AND available=1 LIMIT 1', [kind]);
               if (rows.length) {
                 await trendingCatalogue(pool, kind).catch(() => {});
                 await popularCatalogue(pool, kind).catch(() => {});
+                await prepareCatalogue(pool, root, feeds, kind, db.services().decode).catch(() => {});
               }
             }
           });

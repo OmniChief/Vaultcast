@@ -43,11 +43,12 @@ async function localMatches(pool, items, kind, title) {
 
 // Cache the public TMDB ranking and the matching catalogue IDs for all viewers.
 const rankingRequests = new Map();
-async function rankedCatalogue(pool, kind, ranking) {
+async function rankedCatalogue(pool, kind, ranking, refresh = true) {
   const cacheKey = 'stalker-tmdb-' + ranking + '-v1-' + kind;
   const requestKey = ranking + ':' + kind;
   const cachedRank = await doc(pool, cacheKey);
   const time = Math.floor(Date.now() / 1000);
+  if (!refresh) return Array.isArray(cachedRank.ids) ? cachedRank : { ids: [] };
   if (cachedRank.expires > time && Array.isArray(cachedRank.ids)) return cachedRank;
   if (rankingRequests.has(requestKey)) return rankingRequests.get(requestKey);
   const work = (async () => {
@@ -101,18 +102,18 @@ async function rankedCatalogue(pool, kind, ranking) {
 const trendingCatalogue = (pool, kind) => rankedCatalogue(pool, kind, 'trending');
 const popularCatalogue = (pool, kind) => rankedCatalogue(pool, kind, 'popular');
 
-async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
+async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
   const kind = opts.kind === 'series' ? 'series' : 'vod';
   const library = libraryWriter(decode);
   let ranking = null;
   if (['trending', 'popular'].includes(opts.sort)) {
     try {
       if (opts.sort === 'trending') {
-        const trending = await trendingCatalogue(pool, kind);
-        const popular = await popularCatalogue(pool, kind).catch(() => ({ ids: [] }));
+        const trending = await rankedCatalogue(pool, kind, 'trending', false);
+        const popular = await rankedCatalogue(pool, kind, 'popular', false);
         ranking = [...new Set([...trending.ids, ...popular.ids])];
       } else {
-        ranking = (await popularCatalogue(pool, kind)).ids;
+        ranking = (await rankedCatalogue(pool, kind, 'popular', false)).ids;
       }
     } catch (error) { return { ok: false, error: error.message }; }
   }
@@ -218,6 +219,43 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
     "SELECT 1 FROM vaultcast_stalker_jobs WHERE kind=? AND status IN ('queued','running','partial') LIMIT 1", [kind]);
   const filters = await cached(root, 'stalker_library_filters_v3_' + kind);
   return { ok: true, items, hasMore, trending: opts.sort === 'trending', popular: opts.sort === 'popular', indexing: importing.length > 0, facets: filters?.facets ?? [], years: filters?.years ?? [] };
+}
+
+// Shared pages are prepared in the worker. Hide library matches from viewers
+// without library permission before returning a page.
+function preparedKey(kind, sort, offset) {
+  return 'stalker-prepared-v1:' + kind + ':' + sort + ':' + offset;
+}
+function feedSignature(feeds) {
+  return sha(JSON.stringify(feeds.map(feed => [feed.id, configHash(feed)]).sort((a,b) => a[0].localeCompare(b[0]))));
+}
+function commonPage(opts) {
+  const offset = Number(opts.offset || 0);
+  return ['trending', 'popular'].includes(opts.sort) && [0, 48, 96].includes(offset) &&
+    !['q','language','audience','genre','year','letter','availability'].some(key => opts[key]);
+}
+async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
+  const kind = opts.kind === 'series' ? 'series' : 'vod';
+  if (commonPage(opts)) {
+    const page = await doc(pool, preparedKey(kind, opts.sort, Number(opts.offset || 0)));
+    if (page.signature === feedSignature(feeds) && page.created > Date.now() - 1800000 && page.data?.ok) {
+      const data = page.data;
+      if (!libraryAllowed) {
+        for (const item of data.items) item.local = false;
+      }
+      return data;
+    }
+  }
+  return queryIndexed(pool, root, feeds, opts, libraryAllowed, decode);
+}
+async function prepareCatalogue(pool, root, feeds, kind, decode) {
+  const signature = feedSignature(feeds);
+  for (const sort of ['trending', 'popular']) {
+    for (const offset of [0, 48, 96]) {
+      const data = await queryIndexed(pool, root, feeds, { kind, sort, offset }, true, decode);
+      if (data.ok) await save(pool, preparedKey(kind, sort, offset), { signature, created: Date.now(), data });
+    }
+  }
 }
 
 async function providerPage(pool, feed, kind, category, term, page) {
@@ -407,4 +445,4 @@ async function categoryExport(root, feed, kind) {
   }
   return { ok: true, kind, selectedFeed: feed.id, categories, count: categories.length };
 }
-module.exports = { indexed, direct, categoryExport, detail, trendingCatalogue, popularCatalogue };
+module.exports = { indexed, direct, categoryExport, detail, trendingCatalogue, popularCatalogue, prepareCatalogue };
