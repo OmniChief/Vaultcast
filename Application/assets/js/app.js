@@ -6469,7 +6469,20 @@ try {
     audioSelect.onchange=function(){var index=Number(audioSelect.value);if(usingStreamAudio&&stream&&Number.isInteger(stream.audioTrack))stream.audioTrack=index;else if(video.audioTracks&&video.audioTracks[index]){for(var i=0;i<video.audioTracks.length;i++)video.audioTracks[i].enabled=i===index;}};
     subtitleSelect.onchange=function(){var index=Number(subtitleSelect.value);if(usingStreamSubtitles&&stream&&Number.isInteger(stream.subtitleTrack))stream.subtitleTrack=index;else{var tracks=Array.from(video.textTracks||[]).filter(function(track){return track.kind==='subtitles'||track.kind==='captions';});tracks.forEach(function(track,i){track.mode=i===index?'showing':'disabled';});}};
     ['addtrack','removetrack','change'].forEach(function(event){if(video.audioTracks)video.audioTracks.addEventListener(event,function(){refreshTracks(stream);});if(video.textTracks)video.textTracks.addEventListener(event,function(){refreshTracks(stream);});});
-    function play(){var p=video.play();if(p&&p.catch)p.catch(function(error){if(alive&&error.name==='NotAllowedError'&&context.onError)context.onError('Press play in the player to start.');});}
+    var playbackTimer=null;
+    function clearPlaybackTimer(){clearTimeout(playbackTimer);playbackTimer=null;}
+    function armPlaybackTimer(){
+      if(playbackTimer||!alive)return;
+      playbackTimer=setTimeout(function(){playbackTimer=null;if(alive)playbackFailed('The provider stream stopped responding.');},60000);
+    }
+    function play(){
+      var p=video.play();
+      if(p&&p.catch)p.catch(function(error){
+        if(!alive||error.name==='AbortError')return;
+        if(error.name==='NotAllowedError'){clearPlaybackTimer();if(context.onError)context.onError('Press play in the player to start.');}
+        else handleVideoFailure(error.message||'The video could not start.');
+      });
+    }
     function playbackFailed(message){
       if(context.onPlaybackFailure)context.onPlaybackFailure(message);
       else if(context.onError)context.onError(message);
@@ -6477,6 +6490,7 @@ try {
     addCentrePlay(frame,video,play);
     function cleanupProvider(){
       if(!alive)return;alive=false;
+      clearPlaybackTimer();
       if(frame._removeBarHandlers)frame._removeBarHandlers();
       if(heartbeat)clearInterval(heartbeat);heartbeat=null;
       window.removeEventListener('pagehide',cleanupProvider);
@@ -6496,7 +6510,11 @@ try {
         stalkerPost('xtream_heartbeat',{ticket:token}).catch(function(error){if(alive){cleanupProvider();if(context.onError)context.onError(error.message);}}).finally(function(){heartbeatBusy=false;});
       },15000);
     }
-    video.addEventListener('playing',function(){if(alive&&context.onPlaying)context.onPlaying();});
+    video.addEventListener('playing',function(){clearPlaybackTimer();if(alive&&context.onPlaying)context.onPlaying();});
+    video.addEventListener('waiting',function(){if(!video.paused)armPlaybackTimer();});
+    video.addEventListener('pause',clearPlaybackTimer);
+    video.addEventListener('ended',clearPlaybackTimer);
+    armPlaybackTimer();
     video.addEventListener('ended',function(){if(!alive)return;if(xtream)cleanupProvider();if(context.onEnded&&(!autoNext||autoNext.checked))context.onEnded();});
     var streamOptions={
       current:function(){return alive&&!frame._closing&&frame.isConnected;},
@@ -6504,7 +6522,7 @@ try {
       stream:function(value){stream=value;refreshTracks(value);if(value&&value.on){var events=(window.Hls&&window.Hls.Events)||value.Events||{},names=['AUDIO_TRACKS_UPDATED','AUDIO_TRACK_SWITCHED','SUBTITLE_TRACKS_UPDATED','SUBTITLE_TRACK_SWITCH'],fallback=['hlsAudioTracksUpdated','hlsAudioTrackSwitched','hlsSubtitleTracksUpdated','hlsSubtitleTrackSwitch'];names.forEach(function(name,index){var event=events[name]||fallback[index];value.on(event,function(){refreshTracks(value);});});}},
       error:function(message){if(alive){if(xtream)cleanupProvider();playbackFailed(message);}}
     };
-    video.addEventListener('error',function(){
+    function handleVideoFailure(message){
       if(!alive)return;
       // A provider may serve MPEG-TS or HLS behind an extensionless VOD URL.
       // Try the existing single-request transport once when native DirectPlay fails.
@@ -6515,8 +6533,9 @@ try {
         return;
       }
       if(xtream)cleanupProvider();
-      playbackFailed('The provider video could not be decoded by this browser. Try another source or download the video.');
-    });
+      playbackFailed(message||'The provider video could not be decoded by this browser.');
+    }
+    video.addEventListener('error',function(){handleVideoFailure();});
     attachIptvStream(video,source,streamOptions);
     video.addEventListener('loadedmetadata',function(){if(!stream)refreshTracks(null);});
     host.scrollIntoView({block:'nearest',behavior:'smooth'});
@@ -6542,53 +6561,73 @@ try {
     function current(){return wrap.isConnected&&state.liveChannel===id;}
     function stop(){attempt++;closePlayer();host.replaceChildren();status.textContent='Playback stopped.';}
     function watch(e){
-      var button=e.currentTarget,mine=++attempt;button.disabled=true;closePlayer();stopRadio();status.textContent='Connecting…';
-      var failed=false;
-      function fail(message){
-        if(!current()||mine!==attempt||failed)return;
-        failed=true;
-        status.className='muted';status.textContent='Checking remaining playback sources...';
-        var tried=Array.isArray(item._stalkerEpisodeTried)?item._stalkerEpisodeTried.slice():[];
-        var key=feed+'|'+itemId;if(tried.indexOf(key)<0)tried.push(key);
-        function switchToAlternate(){
-          if(!current()||mine!==attempt)return;
-          var next=(item.sources||[]).find(function(source){return source&&source.feed&&source.id&&tried.indexOf(source.feed+'|'+source.id)===-1;});
-          if(next){
-            status.textContent='Trying the next available source...';
-            playStalkerItem(next.feed,Object.assign({},item,next,{sources:item.sources,_stalkerEpisodeTried:tried}),null);
-            return;
-          }
-          closePlayer();status.className='bad';
-          status.replaceChildren(document.createTextNode((message||'Playback failed.')+' All available sources were tried. Download the video to watch it instead. '));
-          if(can('downloads_request')&&can('ingest_view')&&userAreaAllowed('library')){
-            status.appendChild(h('button',{type:'button',className:'btn',text:'Download video',onClick:function(e){stalkerDownloadToBrowser(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget);}}));
-          }
+      var button=e.currentTarget,mine=++attempt,serial=0,checking=false,finished=false;
+      var tried=new Set(),activeFeed=feed,activeId=itemId;
+      button.disabled=true;closePlayer();stopRadio();status.className='muted';
+      function valid(){return current()&&mine===attempt&&!finished;}
+      function exhausted(message){
+        if(!valid())return;
+        finished=true;button.disabled=false;closePlayer();status.className='bad';
+        status.replaceChildren(document.createTextNode((message||'Playback failed.')+' All available versions were tried. Download the video to watch it instead. '));
+        if(can('downloads_request')&&can('ingest_view')&&userAreaAllowed('library')){
+          status.appendChild(h('button',{type:'button',className:'btn',text:'Download video',onClick:function(e){
+            stalkerDownloadToBrowser(activeFeed,Object.assign({},item,{id:activeId}),status,e.currentTarget);
+          }}));
         }
-        var episodes=item._stalkerEpisodeAlternates;
-        Promise.all([Promise.resolve(alternateLookup).catch(function(){}),Promise.resolve(episodes).catch(function(){return null;})]).then(function(results){
-          if(!current()||mine!==attempt)return;
-          if(Array.isArray(results[1])&&results[1].length)item.sources=results[1];
-          switchToAlternate();
+      }
+      function nextSource(message){
+        if(!valid()||checking)return;
+        checking=true;status.className='muted';status.textContent='Trying the next available version...';
+        function advance(){
+          if(!valid())return;
+          checking=false;
+          var next=(item.sources||[]).find(function(src){return src&&src.feed&&src.id&&!tried.has(src.feed+'|'+src.id);});
+          if(next){start(next.feed,next.id);return;}
+          exhausted(message);
+        }
+        var next=(item.sources||[]).find(function(src){return src&&src.feed&&src.id&&!tried.has(src.feed+'|'+src.id);});
+        if(next){advance();return;}
+        // Discovery can still be running when the first stream fails.
+        Promise.all([Promise.resolve(alternateLookup).catch(function(){}),
+          Promise.resolve(item._stalkerEpisodeAlternates).catch(function(){return null;})]).then(function(results){
+          if(!valid())return;
+          if(Array.isArray(results[1])&&results[1].length){
+            var merged=new Map();
+            (item.sources||[]).concat(results[1]).forEach(function(src){if(src&&src.feed&&src.id)merged.set(src.feed+'|'+src.id,src);});
+            item.sources=Array.from(merged.values());
+          }
+          advance();
         });
       }
-      stalkerPost('stalker_play',{feed:feed,kind:item.kind||'vod',id:itemId}).then(function(result){
-        if(!current()||mine!==attempt)return;closePlayer();stopRadio();
-        var ticketMatch=String(result.source&&result.source.url||'').match(/[?&]ticket=([a-f0-9]{32})(?:&|$)/i);playbackTicket=ticketMatch?ticketMatch[1]:'';
-        var navigation=state._stalkerEpisodeNav,nextEpisode=null;
-        if(navigation&&Array.isArray(navigation.items)){
-          var position=navigation.items.findIndex(function(entry){return String(entry.id)===String(itemId)&&String(entry.feed||feed)===String(feed)||Array.isArray(entry.sources)&&entry.sources.some(function(src){return String(src.feed)===String(feed)&&String(src.id)===String(itemId);});});
-          if(position>=0&&position<navigation.items.length-1){nextEpisode=navigation.items[position+1];var nextSource=nextEpisode.sources&&nextEpisode.sources.find(function(src){return String(src.feed)===String(feed);});if(nextSource)nextEpisode=Object.assign({},nextEpisode,nextSource,{sources:nextEpisode.sources});else if(nextEpisode.sources&&nextEpisode.sources.length)nextEpisode=Object.assign({},nextEpisode,nextEpisode.sources[0],{sources:nextEpisode.sources});}
-        }
-        startStalkerLibraryPlayer(host,result.source,item,{
-          id:id,
-          nextEpisode:nextEpisode,
-          onError:function(message){if(current()&&mine===attempt){status.className='muted';status.textContent=message;}},
-          onPlaybackFailure:fail,
-          onPlaying:function(){if(current()){status.className='muted';status.textContent='';}},
-          onEnded:function(){if(!current()||!nextEpisode)return;status.className='muted';status.textContent='Playing next episode: '+(nextEpisode.episodeTitle||nextEpisode.name||'Episode')+'…';playStalkerItem(feed,nextEpisode,null);},
-          onReturn:function(){openLiveChannel(id);}
-        });
-      }).catch(function(error){fail(error.message);}).finally(function(){button.disabled=false;});
+      function start(sourceFeed,sourceId){
+        if(!valid())return;
+        var run=++serial;
+        activeFeed=sourceFeed;activeId=sourceId;tried.add(sourceFeed+'|'+sourceId);
+        closePlayer();status.className='muted';status.textContent='Connecting to version '+tried.size+'...';
+        function failed(message){if(valid()&&run===serial)nextSource(message);}
+        stalkerPost('stalker_play',{feed:sourceFeed,kind:sourceId.indexOf('series:')===0?'series':'vod',id:sourceId}).then(function(result){
+          if(!valid()||run!==serial)return;
+          var ticketMatch=String(result.source&&result.source.url||'').match(/[?&]ticket=([a-f0-9]{32})(?:&|$)/i);
+          playbackTicket=ticketMatch?ticketMatch[1]:'';
+          var navigation=state._stalkerEpisodeNav,nextEpisode=null;
+          if(navigation&&Array.isArray(navigation.items)){
+            var position=navigation.items.findIndex(function(entry){return String(entry.id)===String(itemId)&&String(entry.feed||feed)===String(feed)||Array.isArray(entry.sources)&&entry.sources.some(function(src){return String(src.feed)===String(feed)&&String(src.id)===String(itemId);});});
+            if(position>=0&&position<navigation.items.length-1){
+              nextEpisode=navigation.items[position+1];
+              var nextSource=nextEpisode.sources&&nextEpisode.sources.find(function(src){return String(src.feed)===String(sourceFeed);});
+              if(nextSource)nextEpisode=Object.assign({},nextEpisode,nextSource,{sources:nextEpisode.sources});
+            }
+          }
+          startStalkerLibraryPlayer(host,result.source,item,{
+            id:id,nextEpisode:nextEpisode,onPlaybackFailure:failed,
+            onError:function(message){if(valid()&&run===serial){status.className='muted';status.textContent=message;}},
+            onPlaying:function(){if(valid()&&run===serial){status.className='muted';status.textContent='';button.disabled=false;}},
+            onEnded:function(){if(valid()&&run===serial&&nextEpisode)playStalkerItem(feed,nextEpisode,null);},
+            onReturn:function(){openLiveChannel(id);}
+          });
+        }).catch(function(error){failed(error.message);});
+      }
+      start(feed,itemId);
     }
     function paint(){
       // Multiple matching provider copies are carried from the catalogue to this page.
