@@ -7548,10 +7548,10 @@ try {
   }
   function iptvPageGuide(channels){
     function groupedGuide(){
-      var groups=[['guide','With programme guide'],['unlisted','Without guide'],['duplicates','Duplicates']];
+      var groups=[['lineup','Channel lineup'],['duplicates','Duplicates and extra regions']];
       if(!channels.some(function(c){return !!c.lineupGroup;}))return guideEl(channels);
       return h('div',{className:'stack'},groups.map(function(group){
-        var items=channels.filter(function(c){return (c.lineupGroup||'unlisted')===group[0];});
+        var items=channels.filter(function(c){return (c.lineupGroup==='duplicates'?'duplicates':'lineup')===group[0];});
         return items.length?h('section',{className:'live-section'},[h('h3',{text:group[1]}),guideEl(items)]):null;
       }));
     }
@@ -7676,9 +7676,9 @@ try {
   function liveIptvGrid(channels){
     if(!channels.some(function(c){return !!c.lineupGroup;}))
       return h('div',{className:'live-grid'},channels.map(function(c){return liveCardEl(c);}));
-    var groups=[['guide','With programme guide'],['unlisted','Without guide'],['duplicates','Duplicates']];
+    var groups=[['lineup','Channel lineup'],['duplicates','Duplicates and extra regions']];
     return h('div',{className:'stack'},groups.map(function(group){
-      var items=channels.filter(function(c){return (c.lineupGroup||'unlisted')===group[0];});
+      var items=channels.filter(function(c){return (c.lineupGroup==='duplicates'?'duplicates':'lineup')===group[0];});
       return items.length?h('section',{className:'live-section'},[
         h('h3',{text:group[1]}),
         h('div',{className:'live-grid'},items.map(function(c){return liveCardEl(c);}))
@@ -17196,7 +17196,7 @@ function viewCollectionDetail(){
     // Enabled playlists are combined automatically in Live.
     host.appendChild(h('div', { className: 'settings-card stack' }, [
       h('h3', { text: 'Live playlist lineup' }),
-      h('p', { className: 'muted', text: 'All enabled M3U playlists appear in Live automatically. Traditional country services are preferred, followed by channels with guide information, channels without it, and duplicates.' }),
+      h('p', { className: 'muted', text: 'All enabled M3U playlists appear in Live automatically. The UK lineup follows Sky channel positions where matched. Channels without guide data stay in the lineup, with duplicates and extra regions at the end.' }),
       h('p', { className: 'muted', text: 'Enabled M3U playlists: ' + (feeds.filter(function(f){ return f.enabled !== false && f.type !== 'stalker'; }).map(function(f){ return f.name || f.id; }).join(', ') || 'None') })
     ]));
 

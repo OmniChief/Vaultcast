@@ -648,6 +648,7 @@ function epg_unified_guide($station, $hours = 12, $slim = false, $viewerOverride
             'streamStatus' => !empty($ch['url']) && isset($streamStatuses[iptv_status_key($ch['url'])])
                 ? (!empty($streamStatuses[iptv_status_key($ch['url'])]['ok']) ? 'ok' : 'bad') : 'unknown',
             'lineupGroup' => $ch['lineupGroup'] ?? '',
+            'skyNumber' => $ch['skyNumber'] ?? 0,
             'kind' => 'iptv',
             'section' => 'IPTV',
             'number' => (int)$ch['number'],

@@ -947,6 +947,223 @@ function iptv_guide_coverage($programs = null): array {
     return $ends;
 }
 
+/** Sky UK Glass/Stream guide positions, from Sky's published channel list.
+ * https://www.sky.com/help/articles/tv-channel-list-sky-glass
+ * Exact normalized names avoid assigning a slot to unrelated +1 or streaming variants.
+ */
+function iptv_sky_uk_number(array $channel): int {
+    if (iptv_channel_country($channel) !== 'GB') return 0;
+    static $slots = [
+        '4seven' => 163,
+        '5' => 105,
+        '5action' => 166,
+        '5drama' => 165,
+        '5star' => 128,
+        '5usa' => 129,
+        'aajtak' => 716,
+        'animalplanet' => 141,
+        'arydigital' => 724,
+        'aryworld' => 725,
+        'b4umovies' => 711,
+        'b4umusic' => 712,
+        'babytv' => 212,
+        'bbcalba' => 174,
+        'bbcfour' => 119,
+        'bbcnews' => 502,
+        'bbcone' => 101,
+        'bbconechannelislands' => 963,
+        'bbconeeast' => 958,
+        'bbconeeastmidlands' => 957,
+        'bbconeeastyorkslincs' => 955,
+        'bbconelon' => 951,
+        'bbconelondon' => 951,
+        'bbconelondonhd' => 951,
+        'bbconenortheastcumbria' => 952,
+        'bbconenorthernireland' => 966,
+        'bbconenorthwest' => 953,
+        'bbconescotland' => 964,
+        'bbconesouth' => 961,
+        'bbconesoutheast' => 959,
+        'bbconesouthwest' => 962,
+        'bbconewales' => 965,
+        'bbconewest' => 960,
+        'bbconewestmidlands' => 956,
+        'bbconeyorkshire' => 954,
+        'bbcparliament' => 503,
+        'bbcscotland' => 173,
+        'bbcthree' => 118,
+        'bbctwo' => 102,
+        'bbctwoengland' => 967,
+        'bbctwonorthernireland' => 969,
+        'bbctwowales' => 968,
+        'billiards' => 1021,
+        'blaze' => 169,
+        'bloomberg' => 505,
+        'boomerang' => 210,
+        'britasia' => 742,
+        'cartoonito' => 211,
+        'cartoonnetwork' => 209,
+        'cbbc' => 201,
+        'cbeebies' => 202,
+        'challenge' => 159,
+        'channel4' => 104,
+        'channel5' => 105,
+        'clublandtv' => 354,
+        'cnbc' => 504,
+        'cnninternational' => 506,
+        'colors' => 708,
+        'colorsgujarati' => 710,
+        'colorsrishtey' => 709,
+        'comedycentral' => 135,
+        'comedyxtra' => 136,
+        'crimeinvestigation' => 142,
+        'cula4' => 214,
+        'discovery' => 138,
+        'discoveryhistory' => 147,
+        'discoveryscience' => 148,
+        'discoveryturbo' => 146,
+        'disneycinema' => 305,
+        'disneyjr' => 204,
+        'dmax' => 151,
+        'e4' => 126,
+        'e4extra' => 164,
+        'emergency247' => 1005,
+        'euronews' => 510,
+        'film4' => 312,
+        'foodnetwork' => 152,
+        'france24' => 512,
+        'gbnews' => 509,
+        'geonews' => 722,
+        'geotv' => 723,
+        'ginxesportstv' => 417,
+        'greataction' => 317,
+        'greatbritishmenu' => 1022,
+        'greatmystery' => 318,
+        'greatromance' => 319,
+        'greattv' => 167,
+        'homesunderthehammer' => 1023,
+        'humeurope' => 721,
+        'humnews' => 720,
+        'id' => 140,
+        'itv' => 103,
+        'itv1' => 103,
+        'itv1stvutv' => 103,
+        'itv2' => 122,
+        'itv3' => 123,
+        'itv4' => 124,
+        'itvquiz' => 125,
+        'legend' => 156,
+        'legendxtra' => 316,
+        'lfctv' => 419,
+        'more4' => 127,
+        'movies24' => 313,
+        'mtv' => 137,
+        'mutv' => 418,
+        'mysteryx' => 143,
+        'nationalgeographic' => 144,
+        'nationalgeographicwild' => 145,
+        'nbcnewsnow' => 1020,
+        'ndtvworld' => 511,
+        'nickelodeon' => 205,
+        'nickjr' => 207,
+        'nickjrtoo' => 208,
+        'nicktoons' => 206,
+        'now70s' => 355,
+        'now80s' => 356,
+        'now90s00s' => 357,
+        'nowrock' => 358,
+        'pbsamerica' => 170,
+        'pick' => 1004,
+        'ptcpunjabi' => 740,
+        'quest' => 149,
+        'questred' => 150,
+        'qvc' => 601,
+        'qvcbeauty' => 603,
+        'qvcextra' => 604,
+        'qvcstyle' => 602,
+        'really' => 153,
+        'rteone' => 172,
+        'rtetwo' => 173,
+        'rtkidsjr' => 213,
+        's4c' => 172,
+        'skyaction' => 306,
+        'skyartistoftheyear' => 1006,
+        'skyarts' => 112,
+        'skyatlantic' => 108,
+        'skycomedy' => 109,
+        'skycrime' => 111,
+        'skydocumentaries' => 110,
+        'skydrama' => 310,
+        'skyfamily' => 304,
+        'skygreats' => 307,
+        'skyhistory' => 115,
+        'skyhits' => 303,
+        'skykids' => 203,
+        'skymix' => 158,
+        'skynature' => 113,
+        'skynews' => 501,
+        'skynewsarabia' => 750,
+        'skynewsuk' => 501,
+        'skyone' => 106,
+        'skypremiere' => 301,
+        'skyscifi' => 114,
+        'skyscifihorror' => 311,
+        'skyselect' => 302,
+        'skysports' => 404,
+        'skysportsaction' => 410,
+        'skysportsclassics' => 1001,
+        'skysportscricket' => 405,
+        'skysportsf1' => 407,
+        'skysportsf1uhd' => 902,
+        'skysportsfootball' => 403,
+        'skysportsgolf' => 406,
+        'skysportsmainevent' => 401,
+        'skysportsmaineventultrahdr' => 901,
+        'skysportsmix' => 412,
+        'skysportsnews' => 409,
+        'skysportspremierleague' => 402,
+        'skysportsracing' => 411,
+        'skysportsstories' => 1003,
+        'skysportstennis' => 408,
+        'skysportsvault' => 1002,
+        'skythriller' => 309,
+        'skywitness' => 107,
+        'sonymax' => 705,
+        'sonymax2' => 707,
+        'sonysab' => 706,
+        'sonytv' => 704,
+        'starbharat' => 701,
+        'stargold' => 703,
+        'starplus' => 702,
+        'stv' => 103,
+        'tg4' => 174,
+        'tlc' => 139,
+        'tntsports1' => 413,
+        'tntsports2' => 414,
+        'tntsports3' => 415,
+        'tntsports4' => 416,
+        'tntultimate' => 493,
+        'togethertv' => 171,
+        'truecrime' => 155,
+        'truecrimextra' => 157,
+        'ualibi' => 120,
+        'udave' => 130,
+        'udrama' => 132,
+        'ueden' => 134,
+        'ugold' => 121,
+        'utv' => 103,
+        'uw' => 131,
+        'uyesterday' => 133,
+        'zeecinema' => 713,
+        'zeepunjabi' => 741,
+        'zeetv' => 714,
+    ];
+    $name = preg_replace('/\s*[\[(](?:\d+p|HD|SD|FHD|UHD|4K|HEVC|UK|United Kingdom|Geo-blocked|Not 24\/7)[\])]/i', '', (string)($channel['name'] ?? ''));
+    $name = preg_replace('/\s+(?:HD|SD|FHD|UHD|4K)$/i', '', trim($name));
+    $key = strtolower(preg_replace('/[^a-z0-9]+/i', '', $name));
+    return $slots[$key] ?? 0;
+}
+
 /** Prefer established national linear services where their identity is known. */
 function iptv_traditional_rank(array $channel): int {
     $country = iptv_channel_country($channel);
@@ -1010,7 +1227,8 @@ function iptv_order_by_guide(array $channels): array {
         foreach ([$ch['epgId'] ?? '', $ch['id'] ?? '', $ch['tvgId'] ?? ''] as $key) {
             if ($key !== '' && ($ends[$key] ?? 0) > $now) { $ch['_listed'] = true; break; }
         }
-        $ch['_priority'] = iptv_traditional_rank($ch);
+        $ch['skyNumber'] = iptv_sky_uk_number($ch);
+        $ch['_priority'] = $ch['skyNumber'] ?: 10000 + iptv_traditional_rank($ch);
         $ch['_countrySource'] = !empty($ch['countryLineup']) ? 0 : 1;
         // Red Button feeds carry parallel temporary events and belong with variants.
         $ch['_redButton'] = preg_match('/^BBC\s*Red\s*Button\s*\d+\b/i', (string)$ch['name']) ? 1 : 0;
@@ -1025,12 +1243,14 @@ function iptv_order_by_guide(array $channels): array {
             ?: strnatcasecmp($a['name'], $b['name'])
             ?: ($a['_original'] <=> $b['_original']);
     });
-    $families = $names = $urls = [];
+    $families = $names = $urls = $skySlots = [];
     foreach ($channels as &$ch) {
-        $duplicate = ($ch['_urlKey'] !== '' && isset($urls[$ch['_urlKey']]))
+        $duplicate = (!empty($ch['skyNumber']) && isset($skySlots[$ch['skyNumber']]))
+            || ($ch['_urlKey'] !== '' && isset($urls[$ch['_urlKey']]))
             || ($ch['_family'] !== '' && isset($families[$ch['_family']]))
             || ($ch['_nameKey'] !== '' && isset($names[$ch['_nameKey']]));
-        $ch['_groupOrder'] = ($duplicate || $ch['_redButton'] || $ch['_regional']) ? 2 : ($ch['_listed'] ? 0 : 1);
+        $ch['_groupOrder'] = ($duplicate || $ch['_redButton'] || $ch['_regional']) ? 1 : 0;
+        if (!empty($ch['skyNumber'])) $skySlots[$ch['skyNumber']] = true;
         if ($ch['_urlKey'] !== '') $urls[$ch['_urlKey']] = true;
         if ($ch['_family'] !== '') $families[$ch['_family']] = true;
         if ($ch['_nameKey'] !== '') $names[$ch['_nameKey']] = true;
@@ -1038,11 +1258,11 @@ function iptv_order_by_guide(array $channels): array {
     unset($ch);
     usort($channels, static function($a, $b) {
         return ($a['_groupOrder'] <=> $b['_groupOrder'])
-            ?: (($a['_groupOrder'] === 2 ? 100 : $a['_priority']) <=> ($b['_groupOrder'] === 2 ? 100 : $b['_priority']))
+            ?: (($a['_groupOrder'] === 1 ? 0 : $a['_priority']) <=> ($b['_groupOrder'] === 1 ? 0 : $b['_priority']))
             ?: strnatcasecmp($a['name'], $b['name']) ?: ($a['_original'] <=> $b['_original']);
     });
     foreach ($channels as &$ch) {
-        $ch['lineupGroup'] = ['guide','unlisted','duplicates'][$ch['_groupOrder']];
+        $ch['lineupGroup'] = $ch['_groupOrder'] ? 'duplicates' : 'lineup';
         unset($ch['_regional'], $ch['_urlKey'], $ch['_family'], $ch['_nameKey'], $ch['_listed'], $ch['_priority'], $ch['_blocked'], $ch['_original'], $ch['_groupOrder'], $ch['_redButton'], $ch['_countrySource']);
     }
     unset($ch);
@@ -1167,7 +1387,7 @@ function iptv_lineup_logo_allowed(string $url): bool {
 
 // Preparing a large combined playlist and XMLTV index belongs in the maintenance worker.
 function iptv_guide_cache_signature(array $state): string {
-    $parts = ['v1', \Vaultcast\Repository::revision('live_iptv')];
+    $parts = ['v2-sky-uk', \Vaultcast\Repository::revision('live_iptv')];
     foreach (iptv_live_feeds($state) as $feed) {
         $file = iptv_cache_path_feed($feed['id']);
         clearstatcache(true, $file);
@@ -1253,9 +1473,22 @@ function iptv_lineup_channels($state = null) {
     foreach ($out as $i => $ch) if (!isset($used[$i])) $combined[] = $ch;
     $out = $combined;
     $out = iptv_order_by_guide($out);
+    // Keep Sky positions when using the default numbering. Other services and
+    // alternate streams follow the numbered UK lineup without collisions.
+    $useSky = $start === 100 && (bool)array_filter($out, static function($ch) {
+        return !empty($ch['skyNumber']) && ($ch['lineupGroup'] ?? '') === 'lineup';
+    });
+    $next = $useSky ? 1101 : $start;
+    $assigned = [];
     foreach ($out as $i => &$ch) {
         unset($ch['_lineupOrder']);
-        $ch['number'] = $start + $i;
+        $sky = (int)($ch['skyNumber'] ?? 0);
+        if ($useSky && $sky && ($ch['lineupGroup'] ?? '') === 'lineup' && !isset($assigned[$sky])) {
+            $ch['number'] = $sky;
+            $assigned[$sky] = true;
+        } else {
+            $ch['number'] = $next++;
+        }
     }
     unset($ch);
     return $out;
