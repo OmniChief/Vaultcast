@@ -6411,6 +6411,34 @@ try {
       h('button',{className:'btn ghost sm',type:'button','aria-label':'Full screen',text:'⛶'})
     ]),playControl=bar.querySelector('button'),seekControl=bar.querySelector('[aria-label="Seek"]'),timeLabel=bar.querySelector('span'),muteControl=bar.querySelector('[aria-label="Mute"]'),volumeControl=bar.querySelector('[aria-label="Volume"]'),fullscreenControl=bar.querySelector('[aria-label="Full screen"]');
     frame.appendChild(bar);frame.classList.add('has-player-bar');
+    var barTimer=null;
+    function inFullscreen(){var fs=document.fullscreenElement||document.webkitFullscreenElement;return fs===frame||!!(fs&&frame.contains(fs));}
+    function wakeBar(){
+      clearTimeout(barTimer);frame.classList.remove('bar-idle');
+      if(inFullscreen()&&!video.paused)barTimer=setTimeout(function(){
+        if(!alive||!inFullscreen()||video.paused)return;
+        if(bar.contains(document.activeElement)){frame.setAttribute('tabindex','-1');frame.focus({preventScroll:true});}
+        frame.classList.add('bar-idle');
+      },5000);
+    }
+    function remoteWake(event){
+      if(!inFullscreen())return;
+      if(frame.classList.contains('bar-idle')&&event.type==='keydown'){
+        event.preventDefault();event.stopImmediatePropagation();wakeBar();playControl.focus({preventScroll:true});return;
+      }
+      wakeBar();
+    }
+    ['mousemove','touchstart'].forEach(function(event){frame.addEventListener(event,wakeBar,{passive:true});});
+    document.addEventListener('keydown',remoteWake,true);
+    document.addEventListener('fullscreenchange',wakeBar);
+    document.addEventListener('webkitfullscreenchange',wakeBar);
+    video.addEventListener('playing',wakeBar);video.addEventListener('pause',wakeBar);
+    frame._removeBarHandlers=function(){
+      clearTimeout(barTimer);document.removeEventListener('keydown',remoteWake,true);
+      document.removeEventListener('fullscreenchange',wakeBar);
+      document.removeEventListener('webkitfullscreenchange',wakeBar);
+    };
+
     playControl.onclick=function(){if(video.paused)play();else video.pause();};
     muteControl.onclick=function(){video.muted=!video.muted;if(!video.muted&&video.volume===0)video.volume=1;};
     volumeControl.oninput=function(){video.volume=Number(volumeControl.value)||0;video.muted=video.volume===0;};
@@ -6449,6 +6477,7 @@ try {
     addCentrePlay(frame,video,play);
     function cleanupProvider(){
       if(!alive)return;alive=false;
+      if(frame._removeBarHandlers)frame._removeBarHandlers();
       if(heartbeat)clearInterval(heartbeat);heartbeat=null;
       window.removeEventListener('pagehide',cleanupProvider);
       if(stream){try{if(stream.stopLoad)stream.stopLoad();}catch(ignore){}try{stream.destroy();}catch(ignore2){}stream=null;}
@@ -6508,29 +6537,39 @@ try {
     refresh();return button;
   }
   function viewStalkerVod(id){
-    var parts=id.split(':'),feed=parts[1],itemId=parts.slice(2).join(':'),hint=state._stalkerVodHint,item=hint&&hint.feed===feed&&hint.item.id===itemId?hint.item:{id:itemId,name:'Provider video',kind:'vod',playable:true},attempt=0,stream=null,lookupToken=0,lookupPending=false,lookupMessage='';
+    var parts=id.split(':'),feed=parts[1],itemId=parts.slice(2).join(':'),hint=state._stalkerVodHint,item=hint&&hint.feed===feed&&hint.item.id===itemId?hint.item:{id:itemId,name:'Provider video',kind:'vod',playable:true},attempt=0,stream=null,lookupToken=0,lookupPending=false,lookupMessage='',alternateLookup=Promise.resolve();
     var wrap=h('div',{className:'live-channel-page stalker-vod-detail'}),hero=h('section',{className:'stalker-vod-hero'}),host=h('div',{className:'detail-player'}),status=h('p',{role:'status',className:'muted'}),watchButton=null,playbackTicket='',tmdbInfo=null,tmdbPending=false;
     function current(){return wrap.isConnected&&state.liveChannel===id;}
     function stop(){attempt++;closePlayer();host.replaceChildren();status.textContent='Playback stopped.';}
     function watch(e){
       var button=e.currentTarget,mine=++attempt;button.disabled=true;closePlayer();stopRadio();status.textContent='Connecting…';
-      var started=false,failed=false;
+      var failed=false;
       function fail(message){
         if(!current()||mine!==attempt||failed)return;
         failed=true;
-        status.className='bad';status.textContent=message;
-        if(started||itemId.indexOf('series:')!==0)return;
-        var tried=(item._stalkerEpisodeTried||[]).concat(feed+'|'+itemId);
+        status.className='muted';status.textContent='Checking remaining playback sources...';
+        var tried=Array.isArray(item._stalkerEpisodeTried)?item._stalkerEpisodeTried.slice():[];
+        var key=feed+'|'+itemId;if(tried.indexOf(key)<0)tried.push(key);
         function switchToAlternate(){
           if(!current()||mine!==attempt)return;
           var next=(item.sources||[]).find(function(source){return source&&source.feed&&source.id&&tried.indexOf(source.feed+'|'+source.id)===-1;});
-          if(next)playStalkerItem(next.feed,Object.assign({},item,next,{_stalkerEpisodeTried:tried}),null);
+          if(next){
+            status.textContent='Trying the next available source...';
+            playStalkerItem(next.feed,Object.assign({},item,next,{sources:item.sources,_stalkerEpisodeTried:tried}),null);
+            return;
+          }
+          closePlayer();status.className='bad';
+          status.replaceChildren(document.createTextNode((message||'Playback failed.')+' All available sources were tried. Download the video to watch it instead. '));
+          if(can('downloads_request')&&can('ingest_view')&&userAreaAllowed('library')){
+            status.appendChild(h('button',{type:'button',className:'btn',text:'Download video',onClick:function(e){stalkerDownloadToBrowser(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget);}}));
+          }
         }
-        if(item._stalkerEpisodeAlternates)Promise.resolve(item._stalkerEpisodeAlternates).then(function(sources){
-          if(sources.length)item.sources=sources;
+        var episodes=item._stalkerEpisodeAlternates;
+        Promise.all([Promise.resolve(alternateLookup).catch(function(){}),Promise.resolve(episodes).catch(function(){return null;})]).then(function(results){
+          if(!current()||mine!==attempt)return;
+          if(Array.isArray(results[1])&&results[1].length)item.sources=results[1];
           switchToAlternate();
         });
-        else switchToAlternate();
       }
       stalkerPost('stalker_play',{feed:feed,kind:item.kind||'vod',id:itemId}).then(function(result){
         if(!current()||mine!==attempt)return;closePlayer();stopRadio();
@@ -6543,9 +6582,9 @@ try {
         startStalkerLibraryPlayer(host,result.source,item,{
           id:id,
           nextEpisode:nextEpisode,
-          onError:function(message){if(current()&&mine===attempt){status.className='bad';status.textContent=message;}},
+          onError:function(message){if(current()&&mine===attempt){status.className='muted';status.textContent=message;}},
           onPlaybackFailure:fail,
-          onPlaying:function(){started=true;if(current())status.textContent='';},
+          onPlaying:function(){if(current()){status.className='muted';status.textContent='';}},
           onEnded:function(){if(!current()||!nextEpisode)return;status.className='muted';status.textContent='Playing next episode: '+(nextEpisode.episodeTitle||nextEpisode.name||'Episode')+'…';playStalkerItem(feed,nextEpisode,null);},
           onReturn:function(){openLiveChannel(id);}
         });
@@ -6680,7 +6719,7 @@ try {
       }
       var cursor=0,results=[];
       function worker(){if(cursor>=groups.length)return Promise.resolve();var group=groups[cursor++];return searchProvider(group).then(function(found){if(found)results.push(found);return worker();});}
-      Promise.all([worker(),worker(),worker()]).then(function(){
+      alternateLookup=Promise.all([worker(),worker(),worker()]).then(function(){
         if(!current()||token!==lookupToken)return;
         var changed=false;
         results.forEach(function(result){

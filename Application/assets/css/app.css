@@ -3466,3 +3466,10 @@ html.tv-remote-device .live-player.idle .lp-chrome {
   pointer-events: none !important;
 }
 html.tv-remote-device .live-player:focus { outline: none; }
+
+/* Stalker VOD controls fade after inactivity in fullscreen, including webOS. */
+.player-overlay.stalker-library-player.bar-idle .player-bar,
+html.tv-remote-device .player-overlay.stalker-library-player.bar-idle .player-bar {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
