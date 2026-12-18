@@ -38,6 +38,9 @@ function matchName(name, decode) {
   let text = clean(name, decode, 1000);
   for (let pass = 0; pass < 5; pass++) {
     text = text
+      .replace(/\s*\[(?:geo[- ]blocked|not 24\/7)\]\s*$/iu, '')
+      .replace(/\s*\((?:United Kingdom|UK|United States|USA)\)\s*$/iu, '')
+      .replace(/\s*\((?:UHD|FHD|HD|SD|4K|2160p|1080p|720p|576p|540p|480p|HEVC|H\.?265|H\.?264)\)\s*$/iu, '')
       .replace(
         /^\s*(?:[|┃│¦]\s*(?:UK|GB|US|USA)\s*[|┃│¦]|\[\s*(?:UK|GB|US|USA)\s*\]|(?:UK|GB|US|USA)\s*[-:])\s*/iu,
         '',
@@ -436,4 +439,4 @@ async function cachedIptvGuide(directory, channels) {
   return result;
 }
 
-module.exports = { guidePage, guideNameMaps, cachedIptvGuide };
+module.exports = { guidePage, guideNameMaps, cachedIptvGuide, matchName };

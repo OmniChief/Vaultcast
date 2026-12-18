@@ -398,6 +398,26 @@ function epg_cached_iptv_fallback(array $channels): array {
     }
 }
 
+function epg_source_country(string $url): string {
+    if (preg_match('~(?:unitedkingdom|freeview|(?:epg[_-]|[/_-])(?:gb|uk)(?:[._/-]|$))~i', $url)) return 'GB';
+    if (preg_match('~(?:unitedstates|(?:epg[_-]|[/_-])us(?:[._/-]|$))~i', $url)) return 'US';
+    return '';
+}
+
+// Match XMLTV display names in a bounded background worker, including numeric channel IDs.
+function epg_named_iptv_ids(string $path, string $input, string $url): array {
+    $node = Process::nodeBinary();
+    $worker = STREAM_ROOT . '/src/Workers/iptv-guide-match.js';
+    if (!$node || !is_file($worker)) return [];
+    $out = $input . '.' . bin2hex(random_bytes(5)) . '.names';
+    try {
+        $ack = Process::capture([$node, $worker, $path, $input, $out, epg_source_country($url)], 30);
+        if ($ack !== "indexed\n" || !is_file($out) || filesize($out) > 8388608) return [];
+        $map = json_decode((string)file_get_contents($out), true);
+        return is_array($map) ? $map : [];
+    } finally { @unlink($out); }
+}
+
 function epg_refresh_locked($force) {
     $iptv = iptv_load();
     // Stalker Open EPG sources are managed automatically. Preserve any user IPTV guides.
@@ -426,21 +446,44 @@ function epg_refresh_locked($force) {
     $from = $now - 3600000;
     $to = $now + 48 * 3600000;
     $programsById = array();
-    $wantedFile = epg_cache_dir() . '/wanted-' . bin2hex(random_bytes(8)) . '.json';
+    $namedPrograms = [];
+    $lineup = array_merge($iptv['channels'], iptv_automatic_lineup($iptv));
+    $nameChannels = [];
+    foreach ($lineup as $ch) {
+        if (!empty($ch['epgId']) || empty($ch['id']) || empty($ch['name']) || ($ch['kind'] ?? '') === 'stalker') continue;
+        $nameChannels[] = ['id'=>(string)$ch['id'], 'name'=>(string)$ch['name'],
+            'tvgId'=>(string)($ch['tvgId'] ?? ''), 'country'=>iptv_channel_country($ch)];
+    }
+    $base = epg_cache_dir() . '/wanted-' . bin2hex(random_bytes(8));
+    $wantedFile = $base . '.json';
+    $namesFile = $base . '.channels';
     $wantedJson = json_encode(array_map('strval', array_keys($wanted)));
-    if ($wantedJson === false || file_put_contents($wantedFile, $wantedJson, LOCK_EX) === false)
-        throw new RuntimeException('Could not stage the IPTV guide selection.');
+    $namesJson = json_encode($nameChannels, JSON_INVALID_UTF8_SUBSTITUTE);
     try {
+        if ($wantedJson === false || $namesJson === false ||
+            file_put_contents($namesFile, $namesJson, LOCK_EX) === false)
+            throw new RuntimeException('Could not stage the IPTV guide selection.');
         foreach ($fetched as $f) {
             if (in_array((string)($f['url'] ?? ''), $openSources, true)) continue;
-            $chunk = epg_index_bounded($f['path'], $wanted, $from, $to, $wantedFile);
+            $nameIds = $nameChannels ? epg_named_iptv_ids($f['path'], $namesFile, (string)($f['url'] ?? '')) : [];
+            $sourceWanted = $wanted;
+            foreach ($nameIds as $cid) if (is_string($cid) && $cid !== '') $sourceWanted[$cid] = true;
+            $selection = json_encode(array_map('strval', array_keys($sourceWanted)));
+            if ($selection === false || file_put_contents($wantedFile, $selection, LOCK_EX) === false)
+                throw new RuntimeException('Could not stage the IPTV guide selection.');
+            $chunk = epg_index_bounded($f['path'], $sourceWanted, $from, $to, $wantedFile);
+            foreach ($nameIds as $channelId => $guideId) {
+                if (!isset($namedPrograms[$channelId]) && !empty($chunk[$guideId]))
+                    $namedPrograms[$channelId] = $chunk[$guideId];
+            }
             foreach ($chunk as $cid => $list) {
+                if (!isset($wanted[$cid])) continue;
                 if (!isset($programsById[$cid])) $programsById[$cid] = array();
                 $programsById[$cid] = array_merge($programsById[$cid], $list);
             }
             unset($chunk);
         }
-    } finally { @unlink($wantedFile); }
+    } finally { @unlink($wantedFile); @unlink($namesFile); }
     $slim = array();
     $portalPrograms = [];
     $failedPortalFeeds = [];
@@ -480,9 +523,9 @@ function epg_refresh_locked($force) {
         }
     }
     $fallbackChannels = [];
-    foreach (array_merge($iptv['channels'], iptv_automatic_lineup($iptv)) as $ch) {
+    foreach ($lineup as $ch) {
         if (empty($ch['sourceFeedId']) || !isset($lineupByFeed[$ch['sourceFeedId']])) {
-            if (!epg_pick_for_channel($programsById, $ch)) $fallbackChannels[] = $ch;
+            if (!epg_pick_for_channel($programsById, $ch) && empty($namedPrograms[$ch['id']])) $fallbackChannels[] = $ch;
         }
     }
     $cachedIptvPrograms = epg_cached_iptv_fallback($fallbackChannels);
@@ -490,6 +533,7 @@ function epg_refresh_locked($force) {
     foreach (array_merge($iptv['channels'], iptv_automatic_lineup($iptv)) as $ch) {
         $list = epg_pick_for_channel($programsById, $ch);
         if (empty($ch['epgId']) && isset($portalPrograms[$ch['id']])) $list = $portalPrograms[$ch['id']];
+        if (!$list && empty($ch['epgId']) && isset($namedPrograms[$ch['id']])) $list = $namedPrograms[$ch['id']];
         if (!$list && isset($cachedIptvPrograms[$ch['id']])) $list = $cachedIptvPrograms[$ch['id']];
         if (!$list && isset($failedPortalFeeds[$ch['sourceFeedId'] ?? ''])) $list = $previousPortalGuide['programs'][$ch['id']] ?? [];
         // dedupe by start
