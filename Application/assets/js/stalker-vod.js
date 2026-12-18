@@ -1348,7 +1348,7 @@ window.VaultcastStalkerVod=function(host,options){
 var providerBrowser=window.VaultcastStalkerVod;
 window.VaultcastStalkerVod=function(host,options){
   var legacy=providerBrowser(host,options),h=options.h,mode='catalogue',active=false,kind='vod',generation=0,timer=null;
-  var defaults={q:'',language:'',audience:'',genre:'',year:'',letter:'',availability:'',sort:'title'};
+  var defaults={q:'',language:'',audience:'',genre:'',year:'',letter:'',availability:'',sort:'trending'};
   var filters=Object.assign({},defaults),offset=0,items=[],more=false,loading=false,positions={},providerMode='folders';
   var grid,status,next,previous,filterHost,search,filterLabel,filterPanel,facetData={},years=[];
   var pageCache=new Map(),filterCache={};
@@ -1367,8 +1367,8 @@ window.VaultcastStalkerVod=function(host,options){
       select('Genre','genre',choices('genres','All genres')),
       select('Release year','year',[['','All years']].concat(years.map(function(y){return [String(y),String(y)];}))),
       select('Availability','availability',[['','All titles'],['available','Available from providers'],['unavailable','Unavailable from providers']]),
-      select('Sort','sort',[['title','Title A–Z'],['newest','Newest first'],['oldest','Oldest first']]),
-      h('button',{className:'btn ghost',type:'button',text:'Clear filters',onClick:function(){Object.keys(filters).forEach(function(k){filters[k]=k==='sort'?'title':'';});search.value='';offset=0;load();}})
+      select('Sort','sort',[['trending','TMDB trending this week'],['title','Title A–Z'],['newest','Newest first'],['oldest','Oldest first']]),
+      h('button',{className:'btn ghost',type:'button',text:'Clear filters',onClick:function(){Object.keys(filters).forEach(function(k){filters[k]=k==='sort'?defaults.sort:'';});search.value='';offset=0;load();}})
     );
     // Applying a TV select refreshes the results and rebuilds these controls.
     // Restore focus to the same filter so D-pad users can continue adjusting it.
@@ -1417,8 +1417,8 @@ window.VaultcastStalkerVod=function(host,options){
       if(!alive(token))return;if(!data||!data.ok)throw Error(data&&data.error||'Could not load the catalogue.');
       items=data.items||[];more=!!data.hasMore;var choices=filterCache[kind];facetData=choices&&Date.now()-choices.time<300000?choices.facets:data.facets||{};years=choices&&Date.now()-choices.time<300000?choices.years:data.years||[];renderFilters();grid.replaceChildren();items.forEach(function(item){grid.appendChild(card(item));});
       var filtered=Object.keys(filters).some(function(k){return filters[k]!==defaults[k]&&k!=='sort';});
-      status.textContent=items.length?'Titles '+(offset+1)+'–'+(offset+items.length):
-        filtered?'No titles match this search.':data.indexing?'The catalogue is importing. Waiting for the first titles…':'No published titles on this page.';
+      status.textContent=items.length?(data.trending?'TMDB trending this week · ':'')+'Titles '+(offset+1)+'–'+(offset+items.length):
+        data.trending?'No available Stalker titles match this week’s TMDB trending IDs. Choose Title A–Z to browse all titles.':filtered?'No titles match this search.':data.indexing?'The catalogue is importing. Waiting for the first titles…':'No published titles on this page.';
       if(data.indexing&&items.length)status.textContent+=' · Import in progress';
       if(data.indexing&&!items.length&&!filtered&&!offset)timer=setTimeout(function(){if(alive(token))load(undefined,true);},15000);
       if(!items.length&&filtered)grid.appendChild(h('button',{className:'btn ghost',type:'button',text:'Clear search and filters',onClick:function(){
@@ -1429,11 +1429,13 @@ window.VaultcastStalkerVod=function(host,options){
     }).catch(function(error){if(alive(token)){grid.replaceChildren();status.textContent=error.message;grid.appendChild(h('button',{type:'button',className:'btn',text:'Retry',onClick:function(){load(undefined,true);}}));previous.disabled=offset===0;}}).finally(function(){if(alive(token)){loading=false;grid.setAttribute('aria-busy','false');}});
   }
   function render(){
-    search=h('input',{type:'search',value:filters.q,placeholder:kind==='series'?'Search series…':'Search movies…','aria-label':'Search catalogue',onInput:function(e){filters.q=e.target.value;generation++;next.disabled=previous.disabled=true;clearTimeout(timer);timer=setTimeout(function(){offset=0;load();},250);}});
+    search=h('input',{type:'search',value:filters.q,placeholder:kind==='series'?'Search series…':'Search movies…','aria-label':'Search catalogue',onInput:function(e){filters.q=e.target.value;if(filters.q&&filters.sort==='trending')filters.sort='title';generation++;next.disabled=previous.disabled=true;clearTimeout(timer);timer=setTimeout(function(){offset=0;load();},250);}});
     status=h('p',{className:'muted',role:'status','aria-live':'polite'});grid=h('div',{className:'stalker-vod-grid'});filterHost=h('div',{className:'stalker-vod-filters'});filterLabel=h('summary',{text:'Filters & sort'});filterPanel=h('details',{className:'stalker-filter-panel'},[filterLabel,filterHost]);
     previous=h('button',{type:'button',className:'btn ghost',text:'← Previous',onClick:function(){if(loading||offset===0)return;offset=Math.max(0,offset-48);load(0);}});
     next=h('button',{type:'button',className:'btn',text:'Next →',onClick:function(){if(loading||!more)return;offset+=48;load(0);}});
     var actions=[
+      h('button',{className:'btn ghost',type:'button',text:'Trending this week',onClick:function(){filters=Object.assign({},defaults);search.value='';offset=0;renderFilters();load(0);}}),
+      h('button',{className:'btn ghost',type:'button',text:'All titles',onClick:function(){filters=Object.assign({},defaults,{sort:'title'});search.value='';offset=0;renderFilters();load(0);}}),
       h('button',{className:'btn ghost',type:'button',text:'Favourites',onClick:function(){openProvider('favourites');}}),
       h('button',{className:'btn ghost',type:'button',text:'Provider folders',onClick:function(){openProvider('folders');}}),
       h('button',{className:'btn ghost',type:'button',text:'Refresh',onClick:function(){pageCache.clear();filterCache={};load(undefined,true);}})

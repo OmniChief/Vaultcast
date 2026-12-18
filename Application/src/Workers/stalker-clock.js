@@ -29,6 +29,7 @@ module.exports = function startStalkerWorkers(root, db) {
   let engines,
     revision,
     running = false,
+    nextTrending = 0,
     first = 0,
     operations = 0;
   let flagsInitialized = false;
@@ -92,6 +93,21 @@ module.exports = function startStalkerWorkers(root, db) {
         flagsInitialized = true;
       }
       await heartbeats(version);
+      // Refresh shared rankings independently of viewer requests and catalogue scans.
+      if (Date.now() >= nextTrending) {
+        nextTrending = Date.now() + 900000;
+        try {
+          await guarded.run(async pool => {
+            const settings = await doc(pool, 'settings');
+            if (!String(settings.posters?.tmdb_api_key || '').trim()) return;
+            const { trendingCatalogue } = require('../NodeApp/stalker-browse');
+            for (const kind of ['vod', 'series']) {
+              const rows = await q(pool, 'SELECT 1 FROM vaultcast_stalker_library WHERE kind=? AND available=1 LIMIT 1', [kind]);
+              if (rows.length) await trendingCatalogue(pool, kind).catch(() => {});
+            }
+          });
+        } catch (_) { /* Retry on the next scheduled refresh. */ }
+      }
       const start = first;
       for (let index = 0; index < workers.length; index++) {
         const slot = (start + index) % workers.length,

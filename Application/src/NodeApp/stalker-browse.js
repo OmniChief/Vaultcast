@@ -2,7 +2,7 @@
 
 const { enabled, parse, sha } = require('./account-data');
 const { cached } = require('./profile-policy');
-const { q, take, provider, groups, bound } = require('./stalker-store');
+const { q, take, provider, groups, bound, doc, save } = require('./stalker-store');
 const { configHash, phpJson, itemEntry } = require('./stalker-provider');
 const libraryWriter = require('./stalker-library-write');
 
@@ -41,9 +41,63 @@ async function localMatches(pool, items, kind, title) {
   return new Set(rows.map((row) => row.id));
 }
 
+// Cache the public TMDB ranking and the matching catalogue IDs for all viewers.
+const rankingRequests = new Map();
+async function trendingCatalogue(pool, kind) {
+  const cacheKey = 'stalker-tmdb-trending-v1-' + kind;
+  const cachedRank = await doc(pool, cacheKey);
+  const time = Math.floor(Date.now() / 1000);
+  if (cachedRank.expires > time && Array.isArray(cachedRank.ids)) return cachedRank;
+  if (rankingRequests.has(kind)) return rankingRequests.get(kind);
+  const work = (async () => {
+    const settings = await doc(pool, 'settings');
+    const key = String(settings.posters?.tmdb_api_key || '').trim();
+    if (!key) throw new Error('Add a TMDB API key in Settings → Posters to load trending titles.');
+    const bearer = key.length > 60 && key.split('.').length === 3;
+    const media = kind === 'series' ? 'tv' : 'movie';
+    const pages = await Promise.all([1, 2, 3].map(async page => {
+      const url = new URL('https://api.themoviedb.org/3/trending/' + media + '/week');
+      url.searchParams.set('page', String(page));
+      if (!bearer) url.searchParams.set('api_key', key);
+      const response = await fetch(url, {
+        headers: bearer ? { Authorization: 'Bearer ' + key } : {},
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error('TMDB trending is temporarily unavailable.');
+      const data = await response.json();
+      return Array.isArray(data.results) ? data.results : [];
+    }));
+    const tmdbIds = [...new Set(pages.flat().filter(x => !x.adult).map(x => String(x.id)).filter(x => /^[1-9][0-9]{0,11}$/.test(x)))];
+    const matches = tmdbIds.length ? await q(pool,
+      'SELECT id,tmdb_id FROM vaultcast_stalker_library WHERE kind=? AND available=1 AND tmdb_id IN (' +
+        tmdbIds.map(() => '?').join(',') + ')', [kind, ...tmdbIds]) : [];
+    const byId = new Map();
+    for (const row of matches) {
+      const key = String(row.tmdb_id);
+      if (!byId.has(key)) byId.set(key, []);
+      if (/^[a-f0-9]{32}$/.test(row.id)) byId.get(key).push(row.id);
+    }
+    const ids = tmdbIds.flatMap(id => byId.get(id) || []);
+    const result = { ids, expires: time + 900, updatedAt: time };
+    await save(pool, cacheKey, result);
+    return result;
+  })();
+  rankingRequests.set(kind, work);
+  try { return await work; }
+  catch (error) {
+    if (cachedRank.updatedAt > time - 86400 && Array.isArray(cachedRank.ids)) return cachedRank;
+    throw new Error(String(error.message || '').includes('Settings') ? error.message : 'Could not load TMDB trending. Try again later.');
+  } finally { rankingRequests.delete(kind); }
+}
+
 async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
   const kind = opts.kind === 'series' ? 'series' : 'vod';
   const library = libraryWriter(decode);
+  let trending = null;
+  if (opts.sort === 'trending') {
+    try { trending = await trendingCatalogue(pool, kind); }
+    catch (error) { return { ok: false, error: error.message }; }
+  }
   const where = ['c.kind=?'],
     args = [kind],
     joinArgs = [];
@@ -82,7 +136,13 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
     where.push('c.available=?');
     args.push(Number(opts.availability === 'available'));
   }
+  if (trending) {
+    if (!trending.ids.length) return { ok: true, items: [], hasMore: false, facets: {}, years: [], trending: true };
+    where.push('c.id IN (' + trending.ids.map(() => '?').join(',') + ')');
+    args.push(...trending.ids);
+  }
   const order =
+    (trending ? 'FIELD(c.id,' + trending.ids.filter(id => /^[a-f0-9]{32}$/.test(id)).map(id => "'" + id + "'").join(',') + '),' : '') +
     (opts.sort === 'newest' ? 'c.year DESC,' : opts.sort === 'oldest' ? 'c.year IS NULL,c.year ASC,' : '') +
     'c.title ASC,c.id';
   const page =
@@ -139,7 +199,7 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
   const importing = await q(pool,
     "SELECT 1 FROM vaultcast_stalker_jobs WHERE kind=? AND status IN ('queued','running','partial') LIMIT 1", [kind]);
   const filters = await cached(root, 'stalker_library_filters_v3_' + kind);
-  return { ok: true, items, hasMore, indexing: importing.length > 0, facets: filters?.facets ?? [], years: filters?.years ?? [] };
+  return { ok: true, items, hasMore, trending: !!trending, indexing: importing.length > 0, facets: filters?.facets ?? [], years: filters?.years ?? [] };
 }
 
 async function providerPage(pool, feed, kind, category, term, page) {
@@ -329,4 +389,4 @@ async function categoryExport(root, feed, kind) {
   }
   return { ok: true, kind, selectedFeed: feed.id, categories, count: categories.length };
 }
-module.exports = { indexed, direct, categoryExport, detail };
+module.exports = { indexed, direct, categoryExport, detail, trendingCatalogue };
