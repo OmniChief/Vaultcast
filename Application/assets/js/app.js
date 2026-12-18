@@ -7621,15 +7621,18 @@ try {
       live.category=null;live.page=0;
     }
     var countryChannels=live.country==='__all__'?channels:(countries[live.country]||[]);
-    countryChannels.forEach(function(c){
+    var ukExtras=live.country==='GB'?countryChannels.filter(function(c){return c.lineupGroup==='duplicates';}):[];
+    var mainChannels=live.country==='GB'?countryChannels.filter(function(c){return c.lineupGroup!=='duplicates';}):countryChannels;
+    mainChannels.forEach(function(c){
       iptvCategories(c).forEach(function(group){var key='group:'+group;(groups[key]||(groups[key]=[])).push(c);});
     });
-    var keys=Object.keys(groups).sort(function(a,b){
+    if(ukExtras.length)groups.__uk_extras__=ukExtras;
+    var keys=Object.keys(groups).filter(function(k){return k!=='__uk_extras__';}).sort(function(a,b){
       var an=a.slice(6),bn=b.slice(6),ai=order.indexOf(an),bi=order.indexOf(bn);
       return (ai<0?99:ai)-(bi<0?99:bi)||an.localeCompare(bn);
     });
     if(!live.category||(!groups[live.category]&&live.category!=='__all__'))live.category=keys[0]||'__all__';
-    var selected=live.category==='__all__'?countryChannels:(groups[live.category]||[]);
+    var selected=live.category==='__all__'?mainChannels:(groups[live.category]||[]);
     live.page=Math.min(live.page,Math.max(0,Math.ceil(selected.length/IPTV_PAGE_SIZE)-1));
     var visible=selected.slice(live.page*IPTV_PAGE_SIZE,(live.page+1)*IPTV_PAGE_SIZE);
     function select(key){
@@ -7655,8 +7658,8 @@ try {
     var menu=h('nav',{className:'iptv-category-menu','aria-label':'IPTV categories'},[
       h('h3',{text:'Categories'})
     ].concat(keys.map(function(k){return categoryButton(k,k.slice(6),groups[k].length);})).concat([
-      categoryButton('__all__','All categories',countryChannels.length)
-    ]));
+      categoryButton('__all__','All categories',mainChannels.length)
+    ]).concat(ukExtras.length?[categoryButton('__uk_extras__','Duplicates and extra regions',ukExtras.length)]:[]));
     var section=h('section',{className:'live-section',id:'live-iptv'},[
       h('div',{className:'row-head'},[h('h2',{text:'IPTV guide'}),h('span',{className:'meta',text:channels.length+' channels · '+countryKeys.length+' countries'})]),
       h('label',{className:'iptv-country-picker'},[h('span',{text:'Country'}),countrySelect])
@@ -7667,7 +7670,7 @@ try {
       if(cards.open&&cards.childElementCount===1)cards.appendChild(liveIptvGrid(visible));
     });
     var content=h('div',{className:'iptv-guide-content'},[
-      h('div',{className:'row-head'},[h('h3',{text:live.category==='__all__'?'All categories':live.category.slice(6)}),h('span',{className:'meta',text:selected.length+' channels'})]),
+      h('div',{className:'row-head'},[h('h3',{text:live.category==='__all__'?'All categories':live.category==='__uk_extras__'?'Duplicates and extra regions':live.category.slice(6)}),h('span',{className:'meta',text:selected.length+' channels'})]),
       iptvPageControls(selected.length),iptvPageGuide(visible),iptvPageControls(selected.length),cards
     ]);
     section.appendChild(h('div',{className:'iptv-guide-browser'},[menu,content]));
