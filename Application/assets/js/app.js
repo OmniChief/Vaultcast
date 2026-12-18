@@ -7163,15 +7163,15 @@ try {
     var kind=h('select',{'aria-label':'Provider folder media type'},[['vod','Movies'],['series','Series']].map(function(k){return h('option',{value:k[0],text:k[1]});}));
     var info=h('p',{className:'muted',role:'status'}),list=h('div',{className:'stack'});
     var search=h('input',{type:'search',placeholder:'Find a provider folder','aria-label':'Find a provider folder'});
-    var discover=h('button',{className:'btn',text:'Discover provider folders'}),all=h('button',{className:'btn',text:'Select all'}),none=h('button',{className:'btn',text:'Select none'}),save=h('button',{className:'btn primary',text:'Save selection'});
+    var discover=h('button',{className:'btn',type:'button',text:'Discover provider folders'}),all=h('button',{className:'btn',type:'button',text:'Select all'}),filtered=h('button',{className:'btn',type:'button',text:'Select filtered'}),none=h('button',{className:'btn',type:'button',text:'Select none'}),save=h('button',{className:'btn primary',type:'button',text:'Save selection'});
     var card=h('section',{className:'settings-card stack'},[
       h('h3',{text:'Provider folders to scan'}),
       h('p',{className:'muted',text:'Choose which provider folders to scan for each connection and Movies or Series. Unselected folders are considered complete/skipped and their existing catalogue titles are retained. New titles appear as each batch is published. Select all includes the provider-wide All folder.'}),
       h('div',{className:'row-actions'},[feed,kind,discover]),search,info,list,
-      h('div',{className:'row-actions'},[all,none,save])
+      h('div',{className:'row-actions'},[all,filtered,none,save])
     ]);
     host.appendChild(card);
-    var sources=[],previous={},draft=null,draftKey='',timer=null,busy=false,dirty=false,refreshEpoch=0,openGroups={};
+    var sources=[],previous={},draft=null,draftKey='',timer=null,busy=false,dirty=false,refreshEpoch=0,openGroups={},filteredFolders=[];
     function key(){return feed.value+'/'+kind.value;}
     function draw(){
       if(!card.isConnected)return;
@@ -7182,7 +7182,8 @@ try {
       if(!draft||!dirty)draft={mode:source&&source.folderMode==='include'?'include':'all',ids:new Set(source&&source.folderIds||[])};
       list.replaceChildren();
       var ready=!!source&&(folders.length>0||(source.folders||[]).some(function(f){return f.folder_id==='*';}));
-      all.disabled=none.disabled=save.disabled=busy||!ready;
+      filteredFolders=[];
+      all.disabled=filtered.disabled=none.disabled=save.disabled=busy||!ready;
       if(!ready){info.textContent='Click Discover provider folders to retrieve the folder list without scanning titles.';return;}
       if(!folders.length)info.textContent='No named folders were returned. Select all to scan provider-wide All or select none to skip.';
       // Group provider categories by their explicit language prefix; unprefixed
@@ -7191,11 +7192,13 @@ try {
       var grouped={},term=search.value.trim().toLowerCase();
       folders.forEach(function(folder){
         if(term&&String(folder.title||folder.folder_id).toLowerCase().indexOf(term)<0)return;
+        filteredFolders.push(folder);
         var match=/^([A-Z]{2,3})\s*[-–:]\s*/.exec((folder.title||'').trim());
         var code=match?match[1]:'OTHER';
         if(!grouped[code])grouped[code]=[];
         grouped[code].push(folder);
       });
+      filtered.disabled=busy||!filteredFolders.length;
       var codes=Object.keys(grouped).sort(function(a,b){
         if(a==='EN')return -1;if(b==='EN')return 1;
         if(a==='OTHER')return 1;if(b==='OTHER')return -1;
@@ -7261,6 +7264,14 @@ try {
       if(!draft)return;dirty=true;draft.mode='all';draft.ids.clear();
       list.querySelectorAll('input[type="checkbox"]').forEach(function(c){c.checked=true;});
       info.textContent='All provider folders selected, including provider-wide All · Save to apply.';
+    };
+    filtered.onclick=function(){
+      if(!draft||busy||!filteredFolders.length)return;
+      if(draft.mode!=='all'){
+        dirty=true;
+        filteredFolders.forEach(function(folder){draft.ids.add(folder.folder_id);});
+      }
+      draw();
     };
     none.onclick=function(){
       if(!draft)return;dirty=true;draft.mode='include';draft.ids.clear();
