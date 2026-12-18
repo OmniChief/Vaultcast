@@ -12,7 +12,7 @@ const { indexed, direct, categoryExport, detail } = require('./stalker-browse');
 const { episodeBrowse } = require('./stalker-episodes');
 const { bound, take } = require('./stalker-store');
 const { guidePage } = require('./stalker-guide');
-const { channelDetail, channelPage, channelPageFromProvider, liveCategories, livePageEntry, liveSnapshot, byCountry } = require('./stalker-live-browse');
+const { liveMatches, channelDetail, channelPage, channelPageFromProvider, liveCategories, livePageEntry, liveSnapshot, byCountry } = require('./stalker-live-browse');
 
 const { takeTicket } = require('../Workers/media-relay');
 const playback = require('./stalker-playback');
@@ -23,7 +23,7 @@ const { provider } = require('./stalker-store');
 const diagnosticActions = ['stalker_epg_fields','stalker_live_fields','stalker_vod_fields','stalker_vod_probe'];
 const playbackActions = ['stalker_play','stalker_stream','stalker_check_media'];
 
-const browseActions = ['stalker_vod_catalogue','stalker_vod_detail','stalker_browse','stalker_countries','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel'];
+const browseActions = ['stalker_live_matches','stalker_vod_catalogue','stalker_vod_detail','stalker_browse','stalker_countries','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel'];
 const kinds = ['live', 'vod', 'series'];
 const { savedFeeds } = require('./stalker-feeds');
 const complete = status => ['complete', 'skipped'].includes(status);
@@ -70,6 +70,8 @@ async function viewerCatalogue(
       shared: false,
     });
   }
+  if (action === 'stalker_live_matches')
+    return network(response, async () => response.json(await liveMatches(pool, root, active, expired, opts.name, opts.country)));
   if (action !== 'stalker_countries' && !feed) return fail(422, 'Select an enabled Stalker connection.');
   const kind = opts.kind ?? (action === 'stalker_browse' ? 'live' : 'vod');
   if (action === 'stalker_channel')

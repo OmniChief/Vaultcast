@@ -85,6 +85,69 @@ function channelIndex(data) {
   indexes.set(data, index);
   return index;
 }
+// Match only the same service. Keep regional names and +1 intact.
+function serviceName(value) {
+  return String(value ?? '').normalize('NFKC').toLowerCase()
+    .replace(/^\s*(?:uk|gb|united kingdom|us|usa|united states)\s*[:|–-]\s*/i, '')
+    .replace(/\b(?:1080p|720p|576p|540p|480p|2160p|4k|uhd|fhd|hd|hevc)\b/gi, ' ')
+    .replace(/\s*\[(?:geo[- ]blocked|not 24\/7)\]/gi, ' ')
+    .replace(/[^\p{L}\p{N}+]+/gu, ' ').trim().replace(/\s+/g, ' ');
+}
+const matchIndexes = new WeakMap();
+function serviceIndex(data) {
+  let index = matchIndexes.get(data);
+  if (index) return index;
+  index = new Map();
+  const categories = new Map(data.categories.map(row => [row.id, row.name]));
+  for (const row of channelIndex(data).all) {
+    const key = serviceName(row.name);
+    if (!key) continue;
+    let code = country(String(row.name ?? ''));
+    if (code === 'ZZ') code = country(String(categories.get(String(row.tv_genre_id)) ?? ''));
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push({ id: String(row.id), name: take(row.name, 300), country: code });
+  }
+  matchIndexes.set(data, index);
+  return index;
+}
+async function liveMatches(pool, root, feeds, expired, name, requestedCountry) {
+  const key = serviceName(name);
+  if (!key || String(name).length > 300) return { ok: true, sources: [] };
+  const code = String(requestedCountry ?? '').toUpperCase().replace(/^UK$/, 'GB');
+  const sources = [];
+  for (const feed of feeds) {
+    if (expired(feed.id)) continue;
+    const data = await liveSnapshot(root, feed);
+    let matches;
+    if (data) {
+      matches = serviceIndex(data).get(key) ?? [];
+    } else {
+      // Some portals only support paged imports. Search the shared catalogue
+      // for candidates and apply the same strict service matching.
+      const source = (await doc(pool, 'stalker-catalogues')).sources?.[feed.id + '/live'];
+      const generation = source?.config === configHash(feed) && source.active ? source.active : sha(phpJson(feed));
+      const word = key.split(' ').find(part => part.length >= 3);
+      if (!word) continue;
+      const pattern = '%' + word.replace(/[!%_]/g, char => '!' + char) + '%';
+      const rows = await q(pool, "SELECT item_id,payload FROM vaultcast_stalker_titles WHERE fingerprint=? AND kind='live' AND playable=1 AND LOWER(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.facets.name'))) LIKE ? ESCAPE '!' LIMIT 3000", [generation, pattern]);
+      matches = rows.flatMap(record => {
+        const item = parse(record.payload), facets = item?.facets;
+        if (!facets || serviceName(facets.name) !== key) return [];
+        let code = country(String(facets.name ?? ''));
+        if (code === 'ZZ') code = country(String(facets.providerGroup ?? ''));
+        return [{ id: String(record.item_id), name: take(facets.name, 300), country: code }];
+      });
+    }
+    for (const row of matches) {
+      // Unknown countries cannot safely be joined to a known country.
+      if (code && code !== 'ZZ' && row.country !== code) continue;
+      sources.push({ ...row, feed: feed.id, connection: feed.name });
+      if (sources.length >= 12) return { ok: true, sources };
+    }
+  }
+  return { ok: true, sources };
+}
+
 function validChannel(row) {
   return (
     row?.id != null &&
@@ -360,4 +423,4 @@ async function channelDetail(pool, root, feed, opts, expired) {
     guideError,
   };
 }
-module.exports = { parseLiveCategories, channelPage, channelPageFromProvider, liveCategories, livePageEntry, channelDetail, byCountry, liveSnapshot };
+module.exports = { liveMatches, parseLiveCategories, channelPage, channelPageFromProvider, liveCategories, livePageEntry, channelDetail, byCountry, liveSnapshot };

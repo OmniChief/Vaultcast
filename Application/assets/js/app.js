@@ -5838,7 +5838,7 @@ try {
     var options = { credentials:'same-origin', cache:'no-store' };
     var provider = ['xtream_connections','xtream_categories','xtream_browse','xtream_guide','xtream_import_status','stalker','stalker_catalogue_status',
       'stalker_update_status','stalker_offline','stalker_vod_catalogue','stalker_vod_detail','stalker_browse','stalker_countries',
-      'stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel','stalker_live_fields',
+      'stalker_live_matches','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel','stalker_live_fields',
       'stalker_epg_fields','stalker_vod_fields','stalker_vod_probe','stalker_art'].indexOf(action) >= 0;
     var request = fetch((provider ? viewingApi + '/live/' : LIVE_API) + suffix, options);
     return request.then(function(r){
@@ -8454,6 +8454,41 @@ try {
         safePlay();
       }).catch(function(e){ if (tok === lp.token) { setTuning(false); msg('Couldn\u2019t tune this channel: ' + friendlyMessage(e)); } });
     }
+    // Keep the IPTV guide entry while trying matching portal streams.
+    var fallback = { token:-1, sources:[], index:0, pending:false };
+    function tryStalkerFallback(message) {
+      if (providerContext || !lp.ch || lp.ch.kind !== 'iptv') return false;
+      var tok = lp.token, channel = lp.ch;
+      if (fallback.token !== tok) fallback = { token:tok, sources:[], index:0, pending:false };
+      var f = fallback;
+      if (f.pending) return true;
+      f.pending = true;
+      setTuning(true); msg('Looking for a matching Stalker channel...');
+      var lookup = f.sources.length ? Promise.resolve(f.sources) :
+        liveApi('stalker_live_matches','name='+encodeURIComponent(channel.name||'')+'&country='+encodeURIComponent(channel.country||''))
+          .then(function(result){return result.sources||[];});
+      lookup.then(function(sources){
+        if(tok!==lp.token)return;
+        f.sources=sources;
+        function next(){
+          if(tok!==lp.token)return;
+          if(f.index>=sources.length){f.pending=false;setTuning(false);msg(message||'No matching Stalker stream is available.');return;}
+          var src=sources[f.index++];
+          msg('Trying Stalker - '+src.connection+'...');
+          stalkerPost('stalker_play',{feed:src.feed,kind:'live',id:src.id,delivery:'relay'}).then(function(result){
+            if(tok!==lp.token)return;
+            if(lp.hls){try{lp.hls.destroy();}catch(ignore){}lp.hls=null;}
+            try{video.pause();video.removeAttribute('src');video.load();}catch(ignore){}
+            f.pending=false;
+            attachIptvStream(video,result.source,{jar:hlsJar(),current:function(){return tok===lp.token;},
+              play:safePlay,stream:function(hls){lp.hls=hls;},note:msg,
+              error:function(err){tryStalkerFallback(err);}});
+          }).catch(function(){next();});
+        }
+        next();
+      }).catch(function(){if(tok===lp.token){f.pending=false;setTuning(false);msg(message||'Could not check Stalker fallbacks.');}});
+      return true;
+    }
     function tuneIptv(){
       var tok = lp.token;
       var c = lp.ch;
@@ -8466,7 +8501,7 @@ try {
       }
       if (!src || !src.url) { setTuning(false);msg('Channel is not in the IPTV lineup any more.'); return; }
       setTuning(true);
-      attachIptvStream(video,src,{jar:hlsJar(),current:function(){return tok===lp.token;},play:safePlay,stream:function(hls){lp.hls=hls;},note:msg,error:function(message){setTuning(false);msg(message);if(providerContext&&providerContext.onError)providerContext.onError(message);}});
+      attachIptvStream(video,src,{jar:hlsJar(),current:function(){return tok===lp.token;},play:safePlay,stream:function(hls){lp.hls=hls;},note:msg,error:function(message){if(tryStalkerFallback(message))return;setTuning(false);msg(message);if(providerContext&&providerContext.onError)providerContext.onError(message);}});
     }
     function tune(i){
       var n = list.length;
@@ -8515,7 +8550,7 @@ try {
         setTimeout(function(){ tuneRelay(skipTo); }, 600);
         return;
       }
-      if (!lp.hls) { setTuning(false); msg('Playback failed. The stream may be offline or unsupported here.'); }
+      if (!lp.hls) { if(tryStalkerFallback('Playback failed. The stream may be offline or unsupported here.'))return; setTuning(false); msg('Playback failed. The stream may be offline or unsupported here.'); }
     });
     btnPlay.addEventListener('click', function(){ if (video.paused) safePlay(); else video.pause(); });
     btnBack15.addEventListener('click', function(){ if(vodMode){if(Number.isFinite(video.duration))video.currentTime=Math.max(0,video.currentTime-15);}else skipMs(-15000); });
