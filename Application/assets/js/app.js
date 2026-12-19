@@ -10,20 +10,27 @@
   function attachAspectCycle(stage, video, controls, before){
     if(!stage||!video||video.tagName!=='VIDEO')return;
     var modes=[['Fit',0],['Fill',-1],['16:9',16/9],['4:3',4/3],['21:9',21/9]];
-    var index=0,props=['position','top','left','right','bottom','width','height','max-height','transform','object-fit'],saved={};
+    var index=0,props=['position','top','left','right','bottom','width','height','max-width','max-height','transform','object-fit'],saved={};
     try{var stored=Number(localStorage.getItem('vaultcast-aspect'));if(Number.isInteger(stored)&&stored>=0&&stored<modes.length)index=stored;}catch(ignore){}
     props.forEach(function(p){saved[p]=[video.style.getPropertyValue(p),video.style.getPropertyPriority(p)];});
     var button=h('button',{type:'button',className:'btn ghost sm aspect-cycle'});
     function reset(){props.forEach(function(p){if(saved[p][0])video.style.setProperty(p,saved[p][0],saved[p][1]);else video.style.removeProperty(p);});}
     function paint(){
-      reset();
-      var mode=modes[index],ratio=mode[1],rect=stage.getBoundingClientRect();
+      var mode=modes[index],rect=stage.getBoundingClientRect();
       button.textContent='Aspect: '+mode[0];button.setAttribute('aria-label','Aspect ratio: '+mode[0]+'. Cycle aspect ratio');
       button.title='Cycle aspect ratio';
-      if(!ratio||rect.width<=0||rect.height<=0)return;
-      var width=rect.width,height=rect.height;
-      if(ratio>0){width=Math.min(width,height*ratio);height=width/ratio;}
-      var values={position:'absolute',top:'50%',left:'50%',right:'auto',bottom:'auto',width:width+'px',height:height+'px','max-height':'none',transform:'translate(-50%,-50%)','object-fit':ratio<0?'cover':'fill'};
+      var sw=stage.clientWidth||rect.width,sh=stage.clientHeight||rect.height;
+      var vw=video.videoWidth,vh=video.videoHeight;
+      if(!(sw>0&&sh>0&&vw>0&&vh>0)){reset();return;}
+      var width,height,ratio=mode[1];
+      if(ratio>0){
+        width=Math.min(sw,sh*ratio);height=width/ratio;
+      }else{
+        var scale=ratio<0?Math.max(sw/vw,sh/vh):Math.min(sw/vw,sh/vh);
+        width=vw*scale;height=vh*scale;
+      }
+      // Explicit geometry also works on TV browsers with limited object-fit support.
+      var values={position:'absolute',top:'50%',left:'50%',right:'auto',bottom:'auto',width:width+'px',height:height+'px','max-width':'none','max-height':'none',transform:'translate(-50%,-50%)','object-fit':'fill'};
       Object.keys(values).forEach(function(p){video.style.setProperty(p,values[p],'important');});
     }
     button.onclick=function(){index=(index+1)%modes.length;try{localStorage.setItem('vaultcast-aspect',String(index));}catch(ignore){}paint();};
@@ -31,7 +38,8 @@
     var observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(paint):null;
     if(observer)observer.observe(stage);
     window.addEventListener('resize',paint);document.addEventListener('fullscreenchange',paint);document.addEventListener('webkitfullscreenchange',paint);
-    stage._removeAspect=function(){if(observer)observer.disconnect();window.removeEventListener('resize',paint);document.removeEventListener('fullscreenchange',paint);document.removeEventListener('webkitfullscreenchange',paint);reset();};
+    video.addEventListener('loadedmetadata',paint);video.addEventListener('resize',paint);
+    stage._removeAspect=function(){if(observer)observer.disconnect();window.removeEventListener('resize',paint);document.removeEventListener('fullscreenchange',paint);document.removeEventListener('webkitfullscreenchange',paint);video.removeEventListener('loadedmetadata',paint);video.removeEventListener('resize',paint);button.remove();reset();};
     paint();
   }
   function streamPlayUrl(url){
