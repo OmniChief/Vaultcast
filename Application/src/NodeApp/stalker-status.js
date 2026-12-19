@@ -314,6 +314,23 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
           }
         };
       }
+      if (action === 'stalker_fix_match') {
+        const { capabilities } = publicUser(user, settings, await documents(pool, ['permission_roles']), now());
+        if (!capabilities.fix_match) return response.status(403).json({ ok:false, error:'Match permission required.' });
+        const body = request.body || {}, match = /^(vod|series):([^:]+)(?::.*)?$/.exec(String(body.id || ''));
+        if (!match || !/^[1-9][0-9]{0,9}$/.test(String(body.tmdb_id || '')))
+          return response.status(422).json({ ok:false, error:'Select a valid TMDB ID.' });
+        const { live_iptv } = await documents(pool, ['live_iptv']);
+        const feed = (savedFeeds(live_iptv) || []).find(f => f.id === body.feed && enabled(f.enabled));
+        if (!feed) return response.status(422).json({ ok:false, error:'Provider connection unavailable.' });
+        const [rows] = await pool.execute(
+          'SELECT catalogue_id FROM vaultcast_stalker_offers WHERE feed_id=? AND kind=? AND item_id=? AND config=? LIMIT 1',
+          [feed.id, match[1], match[2], configHash(feed)]);
+        if (!rows.length) return response.status(404).json({ ok:false, error:'Catalogue title not found.' });
+        response.locals.mutationStarted = true;
+        const result = await require('./stalker-match').ensureCatalogueTmdb(pool, rows[0].catalogue_id, body.tmdb_id, true);
+        return result.error ? response.status(422).json({ ok:false, error:result.error }) : response.json({ ok:true, ...result });
+      }
       if (action === 'stalker_art') return response.status(404).json({ ok:false, error:'No locally saved artwork is available.' });
       if (['stalker_offline', 'stalker_offline_file', 'stalker_cancel', 'stalker_delete', 'stalker_download', 'stalker_retry'].includes(action)) {
         const { capabilities } = publicUser(user, settings, await documents(pool, ['permission_roles']), now());
@@ -547,7 +564,7 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
     }
     return operation(request,response);
   });
-  app.post(prefix + '/live/:action(stalker_subtitles|stalker_cancel|stalker_delete|stalker_download|stalker_retry|stalker_updates|stalker_catalogue_control|stalker_manage|stalker_play|stalker_check_media|iptv_preview|iptv_probe)', (request, response, next) => {
+  app.post(prefix + '/live/:action(stalker_fix_match|stalker_subtitles|stalker_cancel|stalker_delete|stalker_download|stalker_retry|stalker_updates|stalker_catalogue_control|stalker_manage|stalker_play|stalker_check_media|iptv_preview|iptv_probe)', (request, response, next) => {
     if (!request.is('application/json')) return unavailable(response);
     json(request, response, error => error ? unavailable(response) : next());
   }, operation);

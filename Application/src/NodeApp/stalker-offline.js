@@ -8,6 +8,7 @@ const { locksAvailable, lockFile } = require('../Workers/file-lock');
 const { enabled, now, parse } = require('./account-data');
 const { mediaRange } = require('./stream');
 const { randomBytes } = require('crypto');
+const { ensureCatalogueTmdb } = require('./stalker-match');
 const { itemEntry } = require('./stalker-provider');
 const { cached } = require('./profile-policy');
 const { sha } = require('./account-data');
@@ -281,9 +282,13 @@ async function enqueueOffline(pool, root, feed, body, viewer) {
   const series = /^series:([^:]+):/.exec(body.id);
   if (replacement.auto_import && (vod || series)) {
     const [matches] = await pool.execute(
-      "SELECT c.payload,c.tmdb_id,c.release_date FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.feed_id=? AND o.kind=? AND o.item_id=? LIMIT 1",
+      "SELECT c.id,c.payload,c.tmdb_id,c.release_date FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.feed_id=? AND o.kind=? AND o.item_id=? LIMIT 1",
       [feed.id, vod ? 'vod' : 'series', (vod || series)[1]]);
-    if (matches.length) replacement.catalogue = { ...parse(matches[0].payload), tmdb_id: matches[0].tmdb_id };
+    if (!matches.length) return { error: 'This title is not in the streaming catalogue. Refresh it and try again.' };
+    const matched = await ensureCatalogueTmdb(pool, matches[0].id, body.tmdb_id);
+    if (matched.error || matched.matchRequired) return { ok: true, ...matched };
+    const [updated] = await pool.execute('SELECT payload,tmdb_id FROM vaultcast_stalker_library WHERE id=?', [matches[0].id]);
+    replacement.catalogue = { ...parse(updated[0].payload), tmdb_id: updated[0].tmdb_id };
   }
   if (typeof body.playback_ticket === 'string' && /^[a-f0-9]{32}$/.test(body.playback_ticket)) {
     const ticket = await cached(root, 'stalker_play_ticket_' + sha(body.playback_ticket));

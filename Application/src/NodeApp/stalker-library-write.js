@@ -1,5 +1,6 @@
 'use strict';
 
+const { englishPoster } = require('./stalker-artwork');
 const { cleanTitle, isCam } = require('./stalker-title');
 const { englishGenres } = require('./stalker-genres');
 const { randomBytes } = require('crypto');
@@ -410,6 +411,11 @@ module.exports = function libraryWriter(decode) {
       m.cam = !!m.cam || !!previous.cam;
       // Preserve IDs and lookup progress obtained independently of the provider.
       if (!m.tmdb_id && previous.tmdb_id) m.tmdb_id = previous.tmdb_id;
+      if (previous.tmdbArtworkChecked && previous.tmdb_id && String(previous.tmdb_id) === String(m.tmdb_id)) {
+        m.tmdbArtworkChecked = 1;
+        if (previous.poster) m.poster = previous.poster;
+        if (previous.providerPoster) m.providerPoster = previous.providerPoster;
+      }
       if (previous.tmdbDateChecked) { m.tmdbDateChecked = 1; m.release_date = previous.release_date || null; }
       if (previous.tmdbSearchRetryAfter) m.tmdbSearchRetryAfter = previous.tmdbSearchRetryAfter;
       if (previous.tmdbTitleRetryAfter) m.tmdbTitleRetryAfter = previous.tmdbTitleRetryAfter;
@@ -467,11 +473,13 @@ module.exports = function libraryWriter(decode) {
     const bearer = key.length > 60 && key.split('.').length === 3;
     const pending = new Map();
     async function resolve(id) {
-      const cacheKey = 'stalker-tmdb-title-v2:' + kind + ':' + id;
+      const cacheKey = 'stalker-tmdb-title-v3:' + kind + ':' + id;
       const saved = await doc(pool, cacheKey);
       if (saved.title && saved.expires > now()) return saved;
       const url = new URL('https://api.themoviedb.org/3/' + (kind === 'series' ? 'tv' : 'movie') + '/' + id);
       url.searchParams.set('language', 'en-GB');
+      url.searchParams.set('append_to_response', 'images');
+      url.searchParams.set('include_image_language', 'en,null');
       if (!bearer) url.searchParams.set('api_key', key);
       const response = await fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {}, signal: AbortSignal.timeout(6000) });
       if (!response.ok) return null;
@@ -480,7 +488,7 @@ module.exports = function libraryWriter(decode) {
       if (!title) return null;
       const date = kind === 'series' ? data.first_air_date : data.release_date;
       const releaseDate = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && !String(date).startsWith('0000') ? date : null;
-      const result = { title, releaseDate, original: data.original_title || data.original_name || '', expires: now() + 2592000 };
+      const result = { title, releaseDate, poster: englishPoster(data), original: data.original_title || data.original_name || '', expires: now() + 2592000 };
       await save(pool, cacheKey, result);
       return result;
     }
@@ -603,7 +611,7 @@ module.exports = function libraryWriter(decode) {
     const settings = await doc(pool, 'settings');
     if (!String(settings.posters?.tmdb_api_key || '').trim()) return 0;
     const rows = await q(pool,
-      "SELECT id,kind,tmdb_id,payload FROM vaultcast_stalker_library WHERE tmdb_id<>'' AND kind IN ('vod','series') AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleResolved')),'')<>'1' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbDateChecked')),'')<>'1') AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleRetryAfter')) AS UNSIGNED),0)<=? ORDER BY id LIMIT 40",
+      "SELECT id,kind,tmdb_id,payload FROM vaultcast_stalker_library WHERE tmdb_id<>'' AND kind IN ('vod','series') AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleResolved')),'')<>'1' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbDateChecked')),'')<>'1' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbArtworkChecked')),'')<>'1') AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleRetryAfter')) AS UNSIGNED),0)<=? ORDER BY id LIMIT 40",
       [now()]);
     for (const kind of ['vod','series']) {
       const batch = rows.filter(row => row.kind === kind).map(row => ({...row, entry: {...parse(row.payload), tmdb_id: String(row.tmdb_id)}}));
@@ -615,7 +623,7 @@ module.exports = function libraryWriter(decode) {
           const current = (await q(connection, 'SELECT title,payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
           if (!current || String(current.tmdb_id) !== String(row.tmdb_id)) return;
           const entry = parse(current.payload);
-          if (entry.tmdbTitleResolved && entry.tmdbDateChecked) return;
+          if (entry.tmdbTitleResolved && entry.tmdbDateChecked && entry.tmdbArtworkChecked) return;
           if (!match?.title) {
             // Failed IDs should not block the rest of the catalogue.
             entry.tmdbTitleRetryAfter = now() + 900;
@@ -629,6 +637,11 @@ module.exports = function libraryWriter(decode) {
           entry.name = match.title;
           entry.tmdbTitleResolved = 1;
           entry.tmdbDateChecked = 1;
+          entry.tmdbArtworkChecked = 1;
+          if (match.poster) {
+            if (entry.poster && entry.poster !== match.poster && !entry.providerPoster) entry.providerPoster = entry.poster;
+            entry.poster = match.poster;
+          }
           entry.release_date = match.releaseDate || null;
           delete entry.tmdbTitleRetryAfter;
           if (match.original) entry.o_name = match.original;

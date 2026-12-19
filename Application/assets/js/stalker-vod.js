@@ -1447,7 +1447,7 @@ window.VaultcastStalkerVod=function(host,options){
     var poster=h('span',{className:'stalker-vod-cover','aria-hidden':'true'},[h('span',{className:'stalker-vod-placeholder',text:item.name})]);
     var urls=new Set();
     [item].concat(sources).forEach(function(copy){
-      var candidates=[copy.poster].concat((copy.posterCandidates||[]).map(function(candidate){return candidate.url;}));
+      var candidates=[copy.poster,copy.providerPoster].concat((copy.posterCandidates||[]).map(function(candidate){return candidate.url;}));
       candidates.forEach(function(url){if(typeof url==='string'&&/^https?:\/\//i.test(url))urls.add(url);});
     });
     var artwork=Array.from(urls).slice(0,9);

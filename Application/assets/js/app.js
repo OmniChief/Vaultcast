@@ -6395,7 +6395,7 @@ try {
     if(Number.isInteger(season)&&Number.isInteger(episode))return show+' S'+String(season).padStart(2,'0')+'E'+String(episode).padStart(2,'0');
     return show+' · '+name;
   }
-  function stalkerSaveVideo(feed,item,status,button,destination,playbackTicket){
+  function stalkerSaveVideo(feed,item,status,button,destination,playbackTicket,tmdbId){
     button.disabled=true;status.textContent=destination==='browser'?'Preparing your browser download…':'Adding video to the library download queue…';
     var owner=state.user&&state.user.id;
     function current(){return status.isConnected&&owner===(state.user&&state.user.id);}
@@ -6421,7 +6421,20 @@ try {
         setTimeout(function(){poll(id);},5000);
       }).catch(function(error){if(current()){button.disabled=false;status.textContent=error.message;}});
     }
-    stalkerPost('stalker_download',{feed:feed,id:item.id,name:item.name,destination:destination,playback_ticket:playbackTicket||'',auto_import:destination==='library'}).then(function(result){poll(result.id);}).catch(function(error){if(current()){button.disabled=false;status.textContent=error.message;}});
+    stalkerPost('stalker_download',{feed:feed,id:item.id,name:item.name,destination:destination,playback_ticket:playbackTicket||'',auto_import:destination==='library',tmdb_id:tmdbId||''}).then(function(result){
+      if(!result.matchRequired){poll(result.id);return;}
+      button.disabled=false;status.textContent='Choose the correct TMDB match to continue.';
+      window.VaultcastHub.modal('Match to TMDB',function(body,close){
+        body.appendChild(h('p',{text:'Select the correct match for '+result.title+'.'}));
+        function choose(id){close();stalkerSaveVideo(feed,item,status,button,destination,playbackTicket,id);}
+        (result.candidates||[]).forEach(function(c){
+          body.appendChild(h('button',{type:'button',className:'btn',text:c.title+(c.year?' ('+c.year+')':'')+' · TMDB '+c.id,onClick:function(){choose(c.id);}}));
+        });
+        var input=h('input',{type:'number',min:'1',placeholder:'TMDB ID','aria-label':'TMDB ID'});
+        body.appendChild(h('label',{},['Enter a TMDB ID',input]));
+        body.appendChild(h('button',{type:'button',className:'btn primary',text:'Use ID',onClick:function(){if(input.value)choose(input.value);}}));
+      });
+    }).catch(function(error){if(current()){button.disabled=false;status.textContent=error.message;}});
   }
   function stalkerDownloadToBrowser(feed,item,status,button){
     button.disabled=true;status.textContent='Preparing the browser download…';
@@ -6845,6 +6858,20 @@ try {
       }
       var canSave=can('downloads_request')&&can('ingest_view')&&userAreaAllowed('library');
       var download=canSave?h('button',{className:'btn',text:'Download',onClick:function(e){stalkerDownloadToBrowser(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget);}}):null;
+      var fixMatch=can('fix_match')?h('button',{className:'btn ghost',text:'Fix TMDB match',onClick:function(){
+        window.VaultcastHub.modal('Fix TMDB match',function(body,close){
+          body.appendChild(h('p',{text:'Enter the TMDB ID for the correct title. This updates the shared streaming catalogue.'}));
+          var input=h('input',{type:'number',min:'1',placeholder:'TMDB ID','aria-label':'TMDB ID'});
+          var message=h('p',{role:'status'});
+          var save=h('button',{type:'button',className:'btn primary',text:'Save match',onClick:function(){
+            if(!input.value)return;save.disabled=true;message.textContent='Saving…';
+            stalkerPost('stalker_fix_match',{feed:feed,id:itemId,tmdb_id:input.value}).then(function(){
+              close();toast('TMDB match saved.');status.textContent='Match saved. Reopen the title to see the updated artwork.';
+            }).catch(function(error){save.disabled=false;message.textContent=error.message;});
+          }});
+          body.append(input,save,message);
+        });
+      }}):null;
       var addLibrary=canSave&&can('ingest_import')?h('button',{className:'btn',text:'Add to library',onClick:function(e){stalkerSaveVideo(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget,'library',playbackTicket);}}):null;
       watchButton=h('button',{className:'btn primary',text:state.view==='library-content'?'Play':'Play again',onClick:watch});
       var favourite=stalkerVodFavouriteButton(item,item.showName?'series':'vod',feed),tmdbCard=null,tmdbPoster=tmdbInfo&&tmdbInfo.poster||item.poster;
@@ -6866,7 +6893,7 @@ try {
         h('div',{className:'stalker-vod-detail-copy'},[
           tmdbCard||h('h1',{text:item.name}),
           navButtons,sourceControls,lookupNote,
-          h('div',{className:'row-actions'},[favourite,watchButton,download,addLibrary,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})])
+          h('div',{className:'row-actions'},[favourite,watchButton,download,addLibrary,fixMatch,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})])
         ])
       );
     }
