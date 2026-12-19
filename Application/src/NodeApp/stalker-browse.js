@@ -18,24 +18,44 @@ function cataloguePage(data) {
   })) });
 }
 
-// Older catalogue payloads may predate providerTitle. Recover quality tags
-// from the original offer and retained staging data for the visible page.
-async function recoverCam(pool, data) {
+function sourceIsCam(source, raw, category) {
+  return !!source?.cam || [source?.providerTitle, source?.name, source?.quality,
+    raw?.name, raw?.o_name, raw?.quality, category].some(isCam);
+}
+function preferNonCam(sources) {
+  const better = sources.filter(source => !sourceIsCam(source));
+  return better.length ? better : sources;
+}
+// Resolve the preferred playable offer for each visible card, including older
+// records whose quality tag survives only in the provider staging row.
+async function recoverCam(pool, data, feeds) {
   if (!data?.items?.length) return data;
-  const ids = data.items.filter(item => !item.cam).map(item => item.catalogueId).filter(id => /^[a-f0-9]{32}$/.test(id));
+  const ids = data.items.map(item => item.catalogueId).filter(id => /^[a-f0-9]{32}$/.test(id));
   if (!ids.length) return data;
   const rows = await q(pool,
-    'SELECT o.catalogue_id,o.payload,s.payload AS raw,s.category FROM vaultcast_stalker_offers o ' +
+    'SELECT o.catalogue_id,o.feed_id,o.config,o.payload,s.payload AS raw,s.category FROM vaultcast_stalker_offers o ' +
     'LEFT JOIN vaultcast_stalker_staging s ON s.feed_id=o.feed_id AND s.kind=o.kind ' +
     'AND s.generation=o.generation AND s.item_id=o.item_id WHERE o.available=1 AND o.catalogue_id IN (' +
     ids.map(() => '?').join(',') + ')', ids);
-  const cams = new Set();
+  const active = new Map(feeds.map(feed => [feed.id, feed])), offers = new Map();
+  const quality = { '2160P': 5, '4K': 5, UHD: 5, '1080P': 4, FHD: 4, '720P': 3, HD: 2, SD: 1 };
   for (const row of rows) {
-    const offer = parse(row.payload), raw = parse(row.raw);
-    if ([offer?.providerTitle, offer?.name, offer?.quality, raw?.name, raw?.o_name, raw?.quality, row.category].some(isCam))
-      cams.add(row.catalogue_id);
+    const feed = active.get(row.feed_id);
+    if (!feed || configHash(feed) !== row.config) continue;
+    const source = parse(row.payload), raw = parse(row.raw);
+    if (!source?.id || source.feed !== feed.id) continue;
+    source.cam = sourceIsCam(source, raw, row.category);
+    source.connection = feed.name;
+    if (!offers.has(row.catalogue_id)) offers.set(row.catalogue_id, []);
+    offers.get(row.catalogue_id).push(source);
   }
-  return { ...data, items: data.items.map(item => ({ ...item, cam: item.cam || cams.has(item.catalogueId) })) };
+  return { ...data, items: data.items.map(item => {
+    const all = offers.get(item.catalogueId);
+    if (!all?.length) return item;
+    const preferred = preferNonCam(all).sort((a,b) =>
+      (quality[String(b.quality).toUpperCase()] || 0) - (quality[String(a.quality).toUpperCase()] || 0));
+    return { ...item, cam: preferred.every(source => sourceIsCam(source)), sources: preferred.slice(0,1) };
+  }) };
 }
 
 const like = (value) => '%' + value.replace(/[!%_]/g, '!$&') + '%';
@@ -81,16 +101,16 @@ async function localSources(pool, feeds, itemId, expired) {
     "WHERE l.item_id=? AND c.available=1 LIMIT 20", [itemId]);
   if (matches.length !== 1) return { ok: true, item: null };
   const rows = await q(pool,
-    'SELECT feed_id,config,payload FROM vaultcast_stalker_offers WHERE catalogue_id=? AND available=1 ORDER BY feed_id,item_id',
+    'SELECT o.feed_id,o.config,o.payload,s.payload AS raw,s.category FROM vaultcast_stalker_offers o LEFT JOIN vaultcast_stalker_staging s ON s.feed_id=o.feed_id AND s.kind=o.kind AND s.generation=o.generation AND s.item_id=o.item_id WHERE o.catalogue_id=? AND o.available=1 ORDER BY o.feed_id,o.item_id',
     [matches[0].id]);
   const active = new Map(feeds.filter(f => enabled(f.enabled) && !expired(f.id)).map(f => [f.id, f]));
   const sources = [];
   for (const row of rows) {
     const feed = active.get(row.feed_id), source = parse(row.payload);
     if (feed && configHash(feed) === row.config && source?.id && source.feed === feed.id)
-      sources.push({ ...source, connection: feed.name });
+      sources.push({ ...source, cam: sourceIsCam(source, parse(row.raw), row.category), connection: feed.name });
   }
-  return { ok: true, item: sources.length ? { ...parse(matches[0].payload), sources } : null };
+  return { ok: true, item: sources.length ? { ...parse(matches[0].payload), sources: preferNonCam(sources) } : null };
 }
 
 // Cache the public TMDB ranking and the matching catalogue IDs for all viewers.
@@ -352,7 +372,7 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
       if (!libraryAllowed) {
         for (const item of data.items) item.local = false;
       }
-      return recoverCam(pool, cataloguePage(data));
+      return recoverCam(pool, cataloguePage(data), feeds);
     }
   }
   const data = await queryIndexed(pool, root, feeds, opts, libraryAllowed, decode);
@@ -361,7 +381,7 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
       signature: feedSignature(feeds), created: Date.now(), data,
     }).catch(() => {});
   }
-  return recoverCam(pool, data);
+  return recoverCam(pool, data, feeds);
 }
 async function prepareCatalogue(pool, root, feeds, kind, decode) {
   const signature = feedSignature(feeds);
@@ -394,8 +414,9 @@ async function vodVersions(pool, feeds, feed, id, expired) {
   }
   const ids = [...candidates.keys()];
   const rows = await q(pool,
-    'SELECT catalogue_id,feed_id,config,payload FROM vaultcast_stalker_offers FORCE INDEX (offer_title) ' +
-      'WHERE available=1 AND catalogue_id IN (' + ids.map(() => '?').join(',') + ') LIMIT 500', ids);
+    'SELECT o.catalogue_id,o.feed_id,o.config,o.payload,s.payload AS raw,s.category FROM vaultcast_stalker_offers o FORCE INDEX (offer_title) ' +
+      'LEFT JOIN vaultcast_stalker_staging s ON s.feed_id=o.feed_id AND s.kind=o.kind AND s.generation=o.generation AND s.item_id=o.item_id ' +
+      'WHERE o.available=1 AND o.catalogue_id IN (' + ids.map(() => '?').join(',') + ') LIMIT 500', ids);
   const active = new Map(feeds.filter(f => !expired(f.id)).map(f => [f.id, f]));
   const sources = [];
   for (const row of rows) {
@@ -405,9 +426,9 @@ async function vodVersions(pool, feeds, feed, id, expired) {
         (seed.tmdb_id && candidate.tmdb_id && String(seed.tmdb_id) !== String(candidate.tmdb_id)) ||
         (seed.imdb_id && candidate.imdb_id && seed.imdb_id !== candidate.imdb_id)) continue;
     const source = parse(row.payload);
-    if (source?.id && source.feed === f.id) sources.push({ ...source, connection: f.name });
+    if (source?.id && source.feed === f.id) sources.push({ ...source, cam: sourceIsCam(source, parse(row.raw), row.category), connection: f.name });
   }
-  return { ok: true, sources };
+  return { ok: true, sources: preferNonCam(sources) };
 }
 
 async function providerPage(pool, feed, kind, category, term, page) {
