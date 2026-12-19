@@ -91,8 +91,8 @@ final class OpenSubtitles {
         return $ua !== '' ? $ua : 'Vaultcast v' . (defined('STREAM_VERSION') ? STREAM_VERSION : '1');
     }
 
-    private static function request(string $method, string $url, ?array $json = null, ?string $bearer = null): array {
-        $headers = ['Api-Key: ' . trim((string)(self::config()['api_key'] ?? '')), 'User-Agent: ' . self::userAgent(), 'Accept: application/json'];
+    private static function request(string $method, string $url, ?array $json = null, ?string $bearer = null, bool $downloadFile = false): array {
+        $headers = $downloadFile ? ['User-Agent: ' . self::userAgent()] : ['Api-Key: ' . trim((string)(self::config()['api_key'] ?? '')), 'User-Agent: ' . self::userAgent(), 'Accept: application/json'];
         if ($json !== null) $headers[] = 'Content-Type: application/json';
         if ($bearer) $headers[] = 'Authorization: Bearer ' . $bearer;
         $body = $json !== null ? json_encode($json) : null;
@@ -100,7 +100,7 @@ final class OpenSubtitles {
         elseif (function_exists('curl_init')) {
             $ch = curl_init($url);
             curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPHEADER => $headers,
-                CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 25, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 3,
+                CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 25, CURLOPT_FOLLOWLOCATION => !$downloadFile, CURLOPT_MAXREDIRS => 3,
                 CURLOPT_PROTOCOLS => CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS => CURLPROTO_HTTPS]);
             if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
             $out = curl_exec($ch);
@@ -110,7 +110,7 @@ final class OpenSubtitles {
             if ($out === false) throw new RuntimeException('OpenSubtitles could not be reached: ' . $err);
             $r = [$status, (string)$out];
         } else {
-            $ctx = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers), 'content' => (string)$body, 'timeout' => 25, 'ignore_errors' => true]]);
+            $ctx = stream_context_create(['http' => ['method' => $method, 'header' => implode("\r\n", $headers), 'content' => (string)$body, 'timeout' => 25, 'ignore_errors' => true, 'follow_location' => $downloadFile ? 0 : 1]]);
             $out = @file_get_contents($url, false, $ctx);
             $status = 0;
             foreach ($http_response_header ?? [] as $line) if (preg_match('#^HTTP/\S+\s+(\d{3})#', $line, $m)) $status = (int)$m[1];
@@ -171,6 +171,13 @@ final class OpenSubtitles {
     public static function search(array $item, string $languages = ''): array {
         if (!self::configured()) return ['ok' => false, 'error' => 'OpenSubtitles is not set up. An administrator can add an API key in Settings → Streaming.'];
         $q = ['languages' => self::languages($languages)];
+        $tmdb = (string)($item['tmdb_id'] ?? '');
+        if (preg_match('/^[1-9][0-9]{0,9}$/', $tmdb)) {
+            $episode = isset($item['season'], $item['episode']);
+            $q[$episode ? 'parent_tmdb_id' : 'tmdb_id'] = $tmdb;
+            $q['type'] = $episode ? 'episode' : 'movie';
+            if ($episode) { $q['season_number'] = (int)$item['season']; $q['episode_number'] = (int)$item['episode']; }
+        } else {
         $hash = self::movieHash((string)($item['path'] ?? ''));
         if ($hash) $q['moviehash'] = $hash;
         $isEp = ($item['season'] ?? null) !== null && ($item['episode'] ?? null) !== null && !empty($item['show']);
@@ -178,6 +185,7 @@ final class OpenSubtitles {
         if ($isEp) { $q['season_number'] = (int)$item['season']; $q['episode_number'] = (int)$item['episode']; $q['type'] = 'episode'; }
         elseif (!empty($item['year'])) { $q['year'] = (int)$item['year']; $q['type'] = 'movie'; }
         if (!$isEp && preg_match('/^(?:tt)?(\d{5,10})$/', (string)($item['imdb_id'] ?? ''), $m)) $q['imdb_id'] = (int)$m[1];
+        }
         $q = array_filter($q, function ($v) { return $v !== '' && $v !== null; });
         ksort($q);
         try {
@@ -214,26 +222,37 @@ final class OpenSubtitles {
         return implode(',', array_slice($codes, 0, 5)) ?: 'en';
     }
 
-    /** Download $fileId for $item, convert to VTT and store. Returns ['ok'=>true,'file'=>path] or error. */
-    public static function download(array $item, int $fileId, string $language): array {
+    /** Fetch a subtitle for streaming sources that have no local video file. */
+    public static function downloadVtt(int $fileId): array {
         if (!self::configured()) return ['ok' => false, 'error' => 'OpenSubtitles is not set up.'];
         if ($fileId <= 0) return ['ok' => false, 'error' => 'Choose a subtitle to download.'];
-        $language = preg_match('/^[a-z]{2,3}(-[a-z]{2})?$/', strtolower($language)) ? strtolower($language) : 'und';
         try {
             $token = self::token();
             list($status, $data) = self::request('POST', self::API . '/download', ['file_id' => $fileId, 'sub_format' => 'srt'], $token);
             if ($status !== 200 || empty($data['link'])) return ['ok' => false, 'error' => self::errorMessage($status, $data), 'status' => $status, 'quota' => $status === 406];
             $link = (string)$data['link'];
-            if (!preg_match('#^https://#i', $link)) return ['ok' => false, 'error' => 'OpenSubtitles returned an unexpected download link.'];
-            list($s2, , $raw) = self::request('GET', $link);
+            $parts = parse_url($link);
+            if (!$parts || ($parts['scheme'] ?? '') !== 'https' || isset($parts['user']) || isset($parts['pass']) ||
+                !preg_match('/(?:^|\.)opensubtitles\.(?:com|org)$/i', (string)($parts['host'] ?? '')))
+                return ['ok' => false, 'error' => 'OpenSubtitles returned an unexpected download link.'];
+            list($s2, , $raw) = self::request('GET', $link, null, null, true);
             if ($s2 !== 200 || $raw === '') return ['ok' => false, 'error' => 'The subtitle file could not be downloaded (HTTP ' . $s2 . ').'];
         } catch (RuntimeException $e) { return ['ok' => false, 'error' => $e->getMessage()]; }
         if (strlen($raw) > self::MAX_BYTES) return ['ok' => false, 'error' => 'The subtitle file is too large.'];
         $isVtt = (bool)preg_match('/^(\xEF\xBB\xBF)?WEBVTT/', $raw);
         try { $vtt = Subtitles::toVtt($raw, $isVtt ? 'vtt' : 'srt'); } catch (RuntimeException $e) { return ['ok' => false, 'error' => $e->getMessage()]; }
         if (!preg_match('/-->/', $vtt)) return ['ok' => false, 'error' => 'The downloaded file does not contain subtitles.'];
+        return ['ok' => true, 'vtt' => $vtt, 'remaining' => isset($data['remaining']) ? (int)$data['remaining'] : null];
+    }
+
+    /** Download a subtitle and save it beside a library video. */
+    public static function download(array $item, int $fileId, string $language): array {
+        $result = self::downloadVtt($fileId);
+        if (!$result['ok']) return $result;
+        $language = preg_match('/^[a-z]{2,3}(-[a-z]{2})?$/', strtolower($language)) ? strtolower($language) : 'und';
+        $vtt = $result['vtt'];
         $path = Subtitles::saveFor((string)$item['path'], $vtt, $language, 'opensubtitles-' . $fileId);
         if ($path === null) return ['ok' => false, 'error' => 'Could not save the subtitle on the server.'];
-        return ['ok' => true, 'file' => $path, 'remaining' => isset($data['remaining']) ? (int)$data['remaining'] : null];
+        return ['ok' => true, 'file' => $path, 'remaining' => $result['remaining']];
     }
 }

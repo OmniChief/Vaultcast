@@ -6508,7 +6508,7 @@ try {
         var match=context.subtitleMatch()||{};
         function searchMatch(){
         openSubtitleSearch(document.body,{match:match,request:function(operation,data){
-          return stalkerPost('stalker_subtitles',Object.assign({},match,data,{operation:operation}));
+          return api('/live/subtitle_lookup',{method:'POST',body:Object.assign({},match,data,{operation:operation})});
         }},function(result){
           if(!alive||!result.vtt)return;
           removeDownloadedTrack();

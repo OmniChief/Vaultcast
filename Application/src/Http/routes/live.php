@@ -246,6 +246,38 @@ function live_bridge_tv_export(string $kind): void {
 
 $__liveAction = live_bridge_action();
 if ($__liveAction !== null) {
+    // Use the same OpenSubtitles HTTP client as the settings connection test.
+    if ($__liveAction === 'subtitle_lookup') {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') json_error('POST required.', 405);
+        $user = Auth::requireUser();
+        if (Parental::filtering() || !OpenSubtitles::allowed($user)) json_error('OpenSubtitles is unavailable for this account. Check Settings → Streaming.', 403);
+        $body = body_json();
+        $userId = (string)$user['id'];
+        if (($body['operation'] ?? '') === 'search') {
+            $tmdb = (string)($body['tmdb'] ?? '');
+            if (!preg_match('/^[1-9][0-9]{0,9}$/', $tmdb)) json_error('Enter a valid TMDB ID.');
+            $item = ['tmdb_id' => $tmdb];
+            if (($body['kind'] ?? '') === 'episode') {
+                if (!preg_match('/^[0-9]{1,4}$/', (string)($body['season'] ?? '')) ||
+                    !preg_match('/^[0-9]{1,4}$/', (string)($body['episode'] ?? ''))) json_error('Episode numbers are required.');
+                $item['season'] = (int)$body['season']; $item['episode'] = (int)$body['episode'];
+            }
+            $result = OpenSubtitles::search($item, (string)($body['language'] ?? 'en'));
+            if (!$result['ok']) json_error($result['error'] ?? 'OpenSubtitles search failed.', 502);
+            $ticket = bin2hex(random_bytes(24));
+            \Vaultcast\Repository::cachePut('subtitle-lookup:' . $ticket, ['user' => $userId,
+                'files' => array_column($result['results'], 'file_id')], 900);
+            json_out($result + ['ticket' => $ticket]);
+        }
+        $ticket = (string)($body['ticket'] ?? '');
+        $grant = preg_match('/^[a-f0-9]{48}$/', $ticket) ? \Vaultcast\Repository::cacheGet('subtitle-lookup:' . $ticket) : null;
+        $file = (int)($body['file_id'] ?? 0);
+        if (($body['operation'] ?? '') !== 'download' || !$grant || ($grant['user'] ?? '') !== $userId ||
+            !in_array($file, $grant['files'] ?? [], true)) json_error('Search for subtitles again.', 403);
+        $result = OpenSubtitles::downloadVtt($file);
+        if (!$result['ok']) json_error($result['error'] ?? 'Subtitle download failed.', 502);
+        json_out($result);
+    }
     if (empty(Store::settings()['features']['live'])) live_bridge_deny(404, 'Live channels are disabled in Settings → Integrations.');
     if (strpos($__liveAction,'xtream_')===0) {
         require_once STREAM_ROOT.'/src/Live/xtream.php';
