@@ -11,6 +11,7 @@ module.exports = function applicationDatabase(root) {
   const operationLock = join(root, 'data/database-operation.lock');
   let packages;
   let current;
+  let background;
   let initializing = false;
   let ready = false;
   let dependencyRetry = 0;
@@ -42,6 +43,31 @@ module.exports = function applicationDatabase(root) {
     current = { identity, pool, base };
     if (previous) previous.pool.end().catch(() => {});
     return pool;
+  }
+
+  // Catalogue work must not occupy the connections used by viewer requests.
+  function backgroundPoolFor({ base, ...config }) {
+    const identity = JSON.stringify(config);
+    if (background?.identity === identity) return background.pool;
+    const previous = background;
+    const pool = packages.mysql.createPool({
+      ...config, host: config.host === 'localhost' ? '127.0.0.1' : config.host,
+      charset: 'utf8mb4', connectionLimit: 2, maxIdle: 1, idleTimeout: 60000,
+      waitForConnections: true, queueLimit: 8, connectTimeout: 5000, flags: '-LOCAL_FILES',
+    });
+    background = { identity, pool };
+    if (previous) previous.pool.end().catch(() => {});
+    return pool;
+  }
+
+  async function runWithPool(operation, backgroundWork = false) {
+    if (!ready) throw new Error('Node application database unavailable');
+    return withLock(async () => {
+      let config;
+      try { config = await installationConfig(root); }
+      catch (error) { ready = false; throw error; }
+      return operation(backgroundWork ? backgroundPoolFor(config) : poolFor(config), packages.bcrypt);
+    });
   }
 
   async function initialize() {
@@ -84,14 +110,7 @@ module.exports = function applicationDatabase(root) {
     ready: () => ready,
     base: () => current?.base ?? '/',
     services: () => packages,
-    async run(operation) {
-      if (!ready) throw new Error('Node application database unavailable');
-      return withLock(async () => {
-        let config;
-        try { config = await installationConfig(root); }
-        catch (error) { ready = false; throw error; }
-        return operation(poolFor(config), packages.bcrypt);
-      });
-    },
+    run: operation => runWithPool(operation),
+    runBackground: operation => runWithPool(operation, true),
   };
 };

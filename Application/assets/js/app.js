@@ -1041,7 +1041,18 @@ function confirmDialog(message, opts){
       (method === 'POST' && opts.libraryPlayback && /^\/items\/[a-f0-9]{16}\/play$/.test(path)) ||
       (method === 'GET' && /^\/items\/[a-f0-9]{16}(?:\?|$)/.test(path));
     delete fetchOpts.libraryPlayback;
-    var transport = viewingRoute ? fetch(viewingApi + path, fetchOpts) : nativeBase && nativeRoute ? fetch(nativeBase + path, fetchOpts).then(function(response){
+    // Local library reads also have PHP handlers. A busy Node catalogue must
+    // not prevent browsing local titles. Never replay writes or admin jobs.
+    var localRead = method === 'GET' && /^\/(?:sections(?:$|\/[A-Za-z0-9_-]+\/(?:items|shows|random|recent)(?:\?|$))|home(?:\?|$)|search(?:\?|$)|(?:items|shows)\/[a-f0-9]+(?:\?|$))/.test(path);
+    function readViewingRoute(){
+      return fetch(viewingApi + path, fetchOpts).then(function(response){
+        return localRead && response.status === 503 ? fetch(API + path, fetchOpts) : response;
+      }, function(error){
+        if(localRead && error.name !== 'AbortError') return fetch(API + path, fetchOpts);
+        throw error;
+      });
+    }
+    var transport = viewingRoute ? readViewingRoute() : nativeBase && nativeRoute ? fetch(nativeBase + path, fetchOpts).then(function(response){
       if (response.status === 503 && response.headers.get('X-Vaultcast-App-Unavailable') === '1') {
         return fetch(API + path, fetchOpts);
       }

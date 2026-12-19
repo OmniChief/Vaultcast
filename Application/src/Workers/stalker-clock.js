@@ -43,7 +43,7 @@ module.exports = function startStalkerWorkers(root, db) {
   const guarded = {
     ...db,
     run: (operation) =>
-      db.run(async (...args) => {
+      (db.runBackground || db.run)(async (...args) => {
         if ((await fs.readFile(versionFile, 'utf8')).trim() !== (await loadedVersion))
           throw new Error('Stalker worker is waiting for the updated service.');
         return operation(...args);
