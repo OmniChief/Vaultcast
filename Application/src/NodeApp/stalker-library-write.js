@@ -452,8 +452,46 @@ module.exports = function libraryWriter(decode) {
       );
     }
   }
+  async function resolveTitles(pool, kind, entries) {
+    const settings = await doc(pool, 'settings');
+    const key = String(settings.posters?.tmdb_api_key || '').trim();
+    if (!key) return;
+    const bearer = key.length > 60 && key.split('.').length === 3;
+    const pending = new Map();
+    async function resolve(id) {
+      const cacheKey = 'stalker-tmdb-title-v1:' + kind + ':' + id;
+      const saved = await doc(pool, cacheKey);
+      if (saved.title && saved.expires > now()) return saved;
+      const url = new URL('https://api.themoviedb.org/3/' + (kind === 'series' ? 'tv' : 'movie') + '/' + id);
+      url.searchParams.set('language', 'en-GB');
+      if (!bearer) url.searchParams.set('api_key', key);
+      const response = await fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {}, signal: AbortSignal.timeout(6000) });
+      if (!response.ok) return null;
+      const data = await response.json();
+      const title = take(data.title || data.name, 500);
+      if (!title) return null;
+      const result = { title, original: data.original_title || data.original_name || '', expires: now() + 2592000 };
+      await save(pool, cacheKey, result);
+      return result;
+    }
+    const ids = [...new Set(entries.map(entry => entry.tmdb_id).filter(Boolean))];
+    for (let i = 0; i < ids.length; i += 4) {
+      await Promise.all(ids.slice(i, i + 4).map(async id => {
+        try { pending.set(id, await resolve(id)); } catch { /* Retry on a later import. */ }
+      }));
+    }
+    for (const entry of entries) {
+      const match = pending.get(entry.tmdb_id);
+      if (match) {
+        entry.name = match.title;
+        if (match.original) entry.o_name = match.original;
+      }
+    }
+  }
   async function publish(pool, feed, kind, generation, rows) {
     if (!rows.length) return;
+    const entries = rows.map(stored => metadata(feed, parse(stored.payload), kind, stored.category));
+    await resolveTitles(pool, kind, entries);
     const changed = new Set(), unchanged = [];
     const originals = await q(
       pool,
@@ -464,9 +502,8 @@ module.exports = function libraryWriter(decode) {
     );
     const previous = new Map(originals.map((row) => [String(row.item_id), row]));
     const config = configHash(feed), seen = now();
-    for (const stored of rows) {
-      const row = parse(stored.payload),
-        m = metadata(feed, row, kind, stored.category);
+    for (const [index, stored] of rows.entries()) {
+      const row = parse(stored.payload), m = entries[index];
       const old = previous.get(String(row.id));
       const key = sha(title(m.o_name ?? m.name)),
         oldMetadata = old ? parse(old.payload) : {};
