@@ -997,6 +997,16 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 @keyframes livePulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb,var(--accent) 70%,transparent); } 70% { box-shadow: 0 0 0 9px color-mix(in srgb,var(--accent) 0%,transparent); } 100% { box-shadow: 0 0 0 0 color-mix(in srgb,var(--accent) 0%,transparent); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes pulse { 50% { transform: scale(.94); opacity: .8; } }
+@media (min-width: 721px) and (pointer: fine), (min-width: 901px) {
+  body.az-rail-mounted main.view { padding-left: 40px; box-sizing: border-box; }
+  body.az-rail-mounted .az-rail {
+    left: 4px !important; width: 30px !important; opacity: 1;
+    background: var(--surface-1, #151c29) !important;
+    border: 1px solid var(--border) !important;
+    justify-content: flex-start;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html:not([data-motion="full"]),html:not([data-motion="full"])::before,html:not([data-motion="full"])::after,body:not([data-motion="full"]),body:not([data-motion="full"])::before,body:not([data-motion="full"])::after,body:not([data-motion="full"]) *,body:not([data-motion="full"]) *::before,body:not([data-motion="full"]) *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

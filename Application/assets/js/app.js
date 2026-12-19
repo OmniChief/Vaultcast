@@ -8977,7 +8977,7 @@ try {
     var tg = document.getElementById('az-toggle');
     if (tg && tg.parentNode) tg.parentNode.removeChild(tg);
     window.removeEventListener('scroll', azOnScroll);
-    document.body.classList.remove('az-scrolling', 'az-open');
+    document.body.classList.remove('az-scrolling', 'az-open', 'az-rail-mounted');
     var sv = document.getElementById('section-view');
     if (sv) sv.classList.remove('has-az-rail');
     try { document.body.classList.remove('has-az-rail'); } catch (eAz) {}
@@ -8989,10 +8989,10 @@ try {
     var rail = buildAzRail(id, lettersMap, opts);
     if (!rail) return;
     root.classList.add('has-az-rail');
-    try { document.body.classList.add('has-az-rail'); } catch (eAz2) {}
+    try { document.body.classList.add('has-az-rail', 'az-rail-mounted'); } catch (eAz2) {}
     /* Mount on body so position:fixed stays viewport-sticky while library grids scroll
        (ancestors with transform/filter/animation would otherwise trap fixed).
-       The rail fits inside the normal page gutter, without shifting the content or changing page width. */
+       Desktop layouts reserve a separate column for the rail. */
     if (!rail.id) rail.id = 'az-rail';
     document.body.appendChild(rail);
     window.addEventListener('scroll', azOnScroll, { passive: true });
