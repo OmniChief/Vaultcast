@@ -3522,3 +3522,12 @@ html.tv-remote-device .player-overlay.stalker-library-player.bar-idle .player-ba
 .stalker-cam-badge{position:absolute;top:8px;right:8px;z-index:3;display:grid;place-items:center;width:30px;height:26px;border-radius:7px;background:#151a24e8;border:1px solid #ffffff55;color:#ffe0a0;pointer-events:none}
 .stalker-cam-badge svg{width:19px;height:19px}
 .stalker-vod-poster-frame{display:block;width:100%;position:relative;isolation:isolate}
+
+.uk-broadcaster-section{padding:0 var(--gutter) 24px}
+.uk-broadcaster-section .row-actions{flex-wrap:wrap}
+.uk-broadcaster-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:14px}
+.uk-broadcaster-card{display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--panel,#161c27)}
+.uk-broadcaster-card h3,.uk-broadcaster-card p{margin:0}
+.uk-broadcaster-card p{flex:1}
+.uk-broadcaster-meta{font-size:.8rem;color:var(--muted,#96a1b2)}
+.uk-broadcaster-card a:focus-visible{outline:2px solid var(--accent,#6cecff);outline-offset:3px}

@@ -5331,7 +5331,7 @@ try {
       items.push({ label:'Collections', active: state.view === 'collections' || state.view === 'collection', go: function(){ navigate('collections'); } });
       if (canRequestMedia()) items.push({ label:'Requests', active: state.view === 'requests', go: function(){ openRequests('discover'); } });
     } else if (mode === 'live') {
-      [['On now','now'],['Relay','relay'],['IPTV','iptv'],['Stalker','stalker'],['Xtream Codes','xtream'],['Radio','radio']].forEach(function(page){
+      [['On now','now'],['UK broadcasters','official'],['Relay','relay'],['IPTV','iptv'],['Stalker','stalker'],['Xtream Codes','xtream'],['Radio','radio']].forEach(function(page){
         items.push({label:page[0],active:(state.liveTab||'now')===page[1],go:function(){goLiveTab(page[1]);}});
       });
     } else if (mode === 'play') {
@@ -6227,7 +6227,7 @@ try {
     goLiveTab('now');ensureLiveData(false).then(function(){var target=document.getElementById('live-guide');if(target)target.scrollIntoView({behavior:'smooth',block:'start'});});
   }
   function goLiveTab(tab){
-    state.liveTab=['now','relay','iptv','stalker','xtream','radio'].indexOf(tab)>=0?tab:'now';
+    state.liveTab=['now','official','relay','iptv','stalker','xtream','radio'].indexOf(tab)>=0?tab:'now';
     state._openLiveCh=null;state.liveChannel=null;navigate('live');
     // Returning from a Stalker title restores its previous scroll position.
     if(!(tab==='stalker'&&state._stalkerVodReturn))try{window.scrollTo(0,0);}catch(e){}
@@ -7891,12 +7891,82 @@ try {
       }
     }).catch(function(error){if(host.isConnected)host.replaceChildren(h('p',{className:'bad',text:error.message}));});
   }
+  // Official player destinations linked from the Freely TV guide.
+  // These open the broadcaster's player, where its own sign-in rules apply.
+  var ukBroadcasters=[
+    [1,'BBC One','BBC','https://www.bbc.co.uk/iplayer/live/bbcone'],
+    [2,'BBC Two','BBC','https://www.bbc.co.uk/iplayer/live/bbctwo'],
+    [3,'ITV1','ITV','https://www.itv.com/hub/itv'],
+    [4,'Channel 4','Channel 4','https://www.channel4.com/now/C4'],
+    [5,'5','5','https://www.channel5.com/channels/channel-5'],
+    [6,'ITV2','ITV','https://www.itv.com/hub/itv2'],
+    [7,'ITV3','ITV','https://www.itv.com/hub/itv3'],
+    [10,'BBC Three','BBC','https://www.bbc.co.uk/iplayer/live/bbcthree'],
+    [11,'BBC Four','BBC','https://www.bbc.co.uk/iplayer/live/bbcfour'],
+    [13,'E4','Channel 4','https://www.channel4.com/now/e4'],
+    [14,'Film4','Channel 4','https://www.channel4.com/now/f4'],
+    [15,'More4','Channel 4','https://www.channel4.com/now/m4'],
+    [16,'4seven','Channel 4','https://www.channel4.com/now/4s'],
+    [21,'ITV4','ITV','https://www.itv.com/hub/itv4'],
+    [25,'5STAR','5','https://www.channel5.com/channels/5-star'],
+    [26,'5DRAMA','5','https://www.channel5.com/channels/5drama'],
+    [29,'5USA','5','https://www.channel5.com/channels/5usa'],
+    [30,'5ACTION','5','https://www.channel5.com/channels/5action'],
+    [58,'BBC ALBA','BBC','https://www.bbc.co.uk/iplayer/live/bbcalba'],
+    [301,'BBC News','BBC','https://www.bbc.co.uk/iplayer/live/bbcnews'],
+    [302,'BBC Parliament','BBC','https://www.bbc.co.uk/iplayer/live/bbcparliament'],
+    [351,'CBBC','BBC','https://www.bbc.co.uk/iplayer/live/cbbc'],
+    [352,'CBeebies','BBC','https://www.bbc.co.uk/iplayer/live/cbeebies']
+  ];
+  var ukBroadcasterSearch='',ukBroadcasterGroup='All';
+  function paintUkBroadcasters(root){
+    stopLiveTimers();
+    var search=h('input',{type:'search',placeholder:'Search channels','aria-label':'Search UK broadcasters',value:ukBroadcasterSearch,
+      onInput:function(e){ukBroadcasterSearch=e.target.value;draw();}});
+    var group=h('select',{'aria-label':'Broadcaster',onChange:function(e){ukBroadcasterGroup=e.target.value;draw();}},
+      ['All','BBC','ITV','Channel 4','5'].map(function(name){return h('option',{value:name,selected:name===ukBroadcasterGroup,text:name==='All'?'All broadcasters':name==='5'?'Channel 5':name});}));
+    var cards=h('div',{className:'uk-broadcaster-grid'}),message=h('p',{className:'muted',role:'status'});
+    function channelKey(name){return String(name||'').toLowerCase().replace(/\s*\((?:\d{3,4}p|hd|sd|720p|1080p)\)\s*/gi,' ').replace(/\b(?:hd|sd)\b/gi,'').replace(/[^a-z0-9]/g,'');}
+    function draw(){
+      var query=ukBroadcasterSearch.trim().toLowerCase(),guide=liveChannels().filter(function(c){return c.kind==='iptv'&&iptvCountryCode(c)==='GB';});
+      var rows=ukBroadcasters.filter(function(row){return (ukBroadcasterGroup==='All'||row[2]===ukBroadcasterGroup)&&
+        (!query||(row[1]+' '+row[2]).toLowerCase().indexOf(query)>=0);});
+      cards.replaceChildren();
+      rows.forEach(function(row){
+        var aliases=[channelKey(row[1])];
+        if(row[1]==='BBC One')aliases.push('b b c o n e london'.replace(/ /g,''),'bbconelondon');
+        if(row[1]==='5')aliases.push('channel5');
+        if(row[1]==='ITV1')aliases.push('itv');
+        var match=guide.find(function(c){return aliases.indexOf(channelKey(c.name))>=0;});
+        var current=match&&progNowAndNext(match).now;
+        cards.appendChild(h('article',{className:'uk-broadcaster-card'},[
+          h('div',{className:'uk-broadcaster-meta'},[h('span',{text:'Freely '+row[0]+' · '+(row[2]==='5'?'Channel 5':row[2])})]),
+          h('h3',{text:row[1]}),
+          h('p',{className:'muted',text:current&&current.title?'Guide: '+current.title:'Programme information unavailable'}),
+          h('a',{className:'btn primary',href:row[3],target:'_blank',rel:'noopener noreferrer',
+            text:'Open '+(row[2]==='BBC'?'BBC iPlayer':row[2]==='ITV'?'ITVX':row[2]==='5'?'5':'Channel 4')+' ↗',
+            'aria-label':'Open '+row[1]+' in official broadcaster player'})
+        ]));
+      });
+      message.textContent=rows.length?rows.length+' channels':'No matching channels.';
+    }
+    root.replaceChildren(h('section',{className:'live-hero page-hero'},[
+      h('div',{className:'live-hero-copy'},[h('div',{className:'eyebrow',text:'Live · UK'}),h('h1',{text:'UK broadcasters'}),
+        h('p',{text:'Open live channels in their official broadcaster players. Sign in there if requested.'})])
+    ]),h('section',{className:'uk-broadcaster-section'},[
+      h('div',{className:'row-actions'},[search,group]),message,cards,
+      h('p',{className:'muted'},[h('a',{href:'https://www.freely.co.uk/tv-guide',target:'_blank',rel:'noopener noreferrer',text:'Open Freely TV guide ↗'})])
+    ]));
+    draw();
+    ensureLiveData(false).then(function(){if(root.isConnected&&state.liveTab==='official')draw();}).catch(function(){});
+  }
   function viewLive(){
     if(state.liveChannel&&String(state.liveChannel).indexOf('stalker-series:')===0)return viewStalkerSeries(state.liveChannel);
     if(state.liveChannel&&String(state.liveChannel).indexOf('stalker-vod:')===0)return viewStalkerVod(state.liveChannel);
     if(state.liveChannel&&String(state.liveChannel).indexOf('stalker:')===0)return viewStalkerChannel(state.liveChannel);
     if(state.liveTab==='xtream'){stopLiveTimers();var xtreamRoot=h('div',{className:'live-view'});setTimeout(function(){if(xtreamRoot.isConnected)paintXtreamPage(xtreamRoot);},0);return shell(xtreamRoot);}
     if(state.liveTab==='stalker'){stopLiveTimers();var stalkerRoot=h('div',{className:'live-view'});setTimeout(function(){if(stalkerRoot.isConnected)paintStalkerPage(stalkerRoot);},0);return shell(stalkerRoot);}
+    if(state.liveTab==='official'){stopLiveTimers();var officialRoot=h('div',{className:'live-view'});setTimeout(function(){if(officialRoot.isConnected)paintUkBroadcasters(officialRoot);},0);return shell(officialRoot);}
     if(state.liveChannel)return viewLiveChannel(state.liveChannel);
     if(state.liveTab==='radio'){stopLiveTimers();var radioRoot=h('div',{id:'live-view',className:'live-view'});setTimeout(function(){if(radioRoot.isConnected)paintRadioPage(radioRoot);},0);return shell(radioRoot);}
     var wrap = h('div', { id:'live-view', className:'live-view' }, [
@@ -8137,6 +8207,10 @@ try {
       ]));
     }
     if(tab==='iptv'){paintIptvGuideBrowser(root,iptv);tickLive();return;}
+    if(tab==='now')root.appendChild(h('section',{className:'live-section'},[
+      h('div',{className:'row-head'},[h('h2',{text:'UK broadcasters'}),h('button',{className:'btn',text:'Browse official players',onClick:function(){goLiveTab('official');}})]),
+      h('p',{className:'muted',text:'Watch UK channels through their official broadcaster websites.'})
+    ]));
     if(tab==='now'||tab==='relay')root.appendChild(h('section', { className:'live-section', id:'live-relay' }, [
       h('div', { className:'row-head' }, [ h('h2', { text:'Relay' }), h('span', { className:'meta', text:'PseudoTV from your library \u00b7 ' + relay.length + ' channel' + (relay.length === 1 ? '' : 's') }),tab==='now'?h('button',{className:'btn ghost row-more',text:'All Relay channels',onClick:function(){goLiveTab('relay');}}):null ]),
       relay.length ? (tab==='now'?liveStationRail(relay.map(function(c){return liveCardEl(c,{compact:true});}),'Relay channels'):h('div',{className:'live-grid'},relay.map(function(c){return liveCardEl(c);})))
