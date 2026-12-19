@@ -10305,11 +10305,61 @@ try {
   }
 
   var globalSearchSerial=0;
+  function globalSearchStreaming(q,serial,owner){
+    var kinds=['vod','series'];
+    function current(){return serial===globalSearchSerial&&state.view==='search'&&owner===(state.user&&state.user.id);}
+    kinds.forEach(function(kind){
+      function load(offset){
+        return liveApi('stalker_vod_catalogue',new URLSearchParams({indexed:'1',kind:kind,q:q,offset:String(offset)}).toString());
+      }
+      load(0).then(function(result){
+        if(!current())return;
+        state.searchStreaming[kind]=result&&result.ok?result:{error:result&&result.error||'Streaming search unavailable.'};
+        render();
+      }).catch(function(error){
+        if(!current())return;
+        state.searchStreaming[kind]={error:error.message||'Streaming search unavailable.'};render();
+      });
+    });
+  }
+  function searchStreamCard(item,kind,host){
+    var source=(item.sources||[])[0];
+    function open(){
+      if(!source)return;
+      if(kind==='vod'){
+        state._stalkerVodHint={feed:source.feed,item:Object.assign({},item,source,{sources:item.sources})};
+        openLiveChannel('stalker-vod:'+source.feed+':'+source.id);return;
+      }
+      function episodes(parent,page){
+        host.replaceChildren(h('button',{className:'btn ghost',text:'← Search results',onClick:function(){render();}}),
+          h('h2',{text:item.name}),pendingContent());
+        liveApi('stalker_browse',new URLSearchParams({feed:source.feed,kind:'series',parent:parent,page:String(page)}).toString()).then(function(result){
+          if(!host.isConnected)return;
+          if(!result.ok)throw new Error(result.error||'Could not load episodes.');
+          host.lastChild.remove();
+          (result.items||[]).forEach(function(ep){
+            host.appendChild(h('button',{className:'btn ghost',text:ep.name||'Episode',onClick:function(){
+              if(ep.playable)playStalkerItem(source.feed,ep,null);else episodes(ep.id,1);
+            }}));
+          });
+          if(result.hasMore)host.appendChild(h('button',{className:'btn',text:'Next page',onClick:function(){episodes(parent,page+1);}}));
+        }).catch(function(error){if(host.isConnected)host.appendChild(h('p',{className:'bad',text:error.message}));});
+      }
+      episodes(source.id,1);
+    }
+    return h('button',{className:'stalker-vod-card stalker-vod-card-button',type:'button',disabled:!source,onClick:open},[
+      h('span',{className:'stalker-vod-poster-frame'},[h('span',{className:'stalker-vod-cover'},[
+        item.poster&&String(item.poster).toLowerCase().startsWith('http')?h('img',{src:item.poster,alt:'',loading:'lazy',referrerpolicy:'no-referrer'}):h('span',{className:'stalker-vod-placeholder',text:item.name})
+      ])]),
+      h('span',{className:'stalker-vod-copy'},[h('span',{className:'stalker-vod-title',text:item.name}),h('small',{className:'muted',text:item.year||''})])
+    ]);
+  }
   function runGlobalSearch(q,page){
     q = (q || '').trim();page=Math.max(1,Number(page)||1);
     var serial=++globalSearchSerial,searchOwner=state.user&&state.user.id;
     state.searchQuery = q;
     state.searchRss = null;
+    state.searchStreaming = null;
     state.view = 'search';
     if (!q) {
       state.searchBusy = false;
@@ -10323,11 +10373,21 @@ try {
       if(serial!==globalSearchSerial||state.view!=='search'||searchOwner!==(state.user&&state.user.id))return;
       state.searchBusy = false;
       state.searchResult = r;
+      var features=(state.home&&state.home.features)||(state.settings&&state.settings.features)||{};
+      if(features.live&&userAreaAllowed('live')){
+        state.searchStreaming={vod:null,series:null};
+        globalSearchStreaming(q,serial,searchOwner);
+      }
       render();
     }).catch(function(e){
       if(serial!==globalSearchSerial||state.view!=='search'||searchOwner!==(state.user&&state.user.id))return;
       state.searchBusy = false;
       state.searchResult = { ok:false, error:String(e), catalogue:[], count:0 };
+      var features=(state.home&&state.home.features)||(state.settings&&state.settings.features)||{};
+      if(features.live&&userAreaAllowed('live')){
+        state.searchStreaming={vod:null,series:null};
+        globalSearchStreaming(q,serial,searchOwner);
+      }
       render();
     });
   }
@@ -10436,6 +10496,37 @@ try {
           ])
         ]));
       }
+    }
+    if(q&&state.searchStreaming){
+      ['vod','series'].forEach(function(kind){
+        var result=state.searchStreaming[kind];
+        var heading=kind==='vod'?'Streaming films':'Streaming TV shows';
+        var section=h('section',{className:'row'},[h('div',{className:'row-head'},[h('h2',{text:heading})])]);
+        if(!result)section.appendChild(pendingContent());
+        else if(result.error)section.appendChild(h('p',{className:'muted',text:result.error}));
+        else if(!(result.items||[]).length)section.appendChild(h('p',{className:'muted',text:'No streaming matches.'}));
+        else {
+          var grid=h('div',{className:'grid'});
+          function add(items){items.forEach(function(item){
+            var cell=h('div',{className:'search-stream-result'});
+            cell.appendChild(searchStreamCard(item,kind,cell));grid.appendChild(cell);
+          });}
+          add(result.items);section.appendChild(grid);
+          var offset=result.items.length;
+          if(result.hasMore){
+            var more=h('button',{className:'btn ghost',type:'button',text:'More streaming matches',onClick:function(){
+              more.disabled=true;
+              liveApi('stalker_vod_catalogue',new URLSearchParams({indexed:'1',kind:kind,q:q,offset:String(offset)}).toString()).then(function(next){
+                if(!section.isConnected)return;
+                if(!next.ok)throw new Error(next.error||'Streaming search unavailable.');
+                add(next.items||[]);offset+= (next.items||[]).length;more.hidden=!next.hasMore;
+              }).catch(function(error){if(section.isConnected)toast(error.message,{kind:'bad'});}).finally(function(){more.disabled=false;});
+            }});
+            section.appendChild(more);
+          }
+        }
+        kids.push(section);
+      });
     }
     if (rss) {
       if (!rss.ok) {
