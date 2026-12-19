@@ -267,6 +267,26 @@ async function queueJob(pool, root, directory, id, replacement) {
 }
 
 async function enqueueOffline(pool, root, feed, body, viewer) {
+  let stage = 'provider catalogue lookup';
+  try {
+    return await enqueueOfflineSteps(pool, root, feed, body, viewer, value => { stage = value; });
+  } catch (error) {
+    // Never log provider commands, credentials, URLs or SQL parameters.
+    const code = /^[A-Z0-9_]{1,48}$/.test(String(error.code || '')) ? error.code :
+      /^[A-Za-z]{1,32}$/.test(String(error.name || '')) ? error.name : 'UNKNOWN';
+    console.error('Stalker library request failed at ' + stage + ' (' + code + ')');
+    const messages = {
+      'provider catalogue lookup': 'Could not read the provider catalogue. Refresh the catalogue and try again.',
+      'TMDB matching': 'Could not save the TMDB match. Try again or use Fix match first.',
+      'playback ticket lookup': 'Could not read the saved playback information. Try again.',
+      'download storage': 'Could not prepare download storage. Check the server data folder permissions.',
+      'download queue': 'Could not save the download queue entry. Try again.',
+    };
+    return { error: messages[stage] || 'Could not add this title to the library.' };
+  }
+}
+
+async function enqueueOfflineSteps(pool, root, feed, body, viewer, setStage) {
   if (typeof body.id !== 'string' || !body.id || body.id.length > 512 || /[\x00-\x1f]/.test(body.id)) return { error: 'Invalid provider title.' };
   const item = await itemEntry(pool, root, feed, body.id);
   if (!item?.cmd) return { error: 'Refresh the provider catalogue and select the title again.' };
@@ -281,15 +301,18 @@ async function enqueueOffline(pool, root, feed, body, viewer) {
   const vod = /^vod:([^:]+)$/.exec(body.id);
   const series = /^series:([^:]+):/.exec(body.id);
   if (replacement.auto_import && (vod || series)) {
+    setStage('TMDB matching');
     const [matches] = await pool.execute(
-      "SELECT c.id,c.payload,c.tmdb_id,c.release_date FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.feed_id=? AND o.kind=? AND o.item_id=? LIMIT 1",
-      [feed.id, vod ? 'vod' : 'series', (vod || series)[1]]);
+      "SELECT c.id FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.feed_id=? AND o.kind=? AND o.item_id=? AND o.config=? AND o.available=1 LIMIT 1",
+      [feed.id, vod ? 'vod' : 'series', (vod || series)[1], require('./stalker-provider').configHash(feed)]);
     if (!matches.length) return { error: 'This title is not in the streaming catalogue. Refresh it and try again.' };
     const matched = await ensureCatalogueTmdb(pool, matches[0].id, body.tmdb_id);
-    if (matched.error || matched.matchRequired) return { ok: true, ...matched };
+    if (matched.error) return { error: matched.error };
+    if (matched.matchRequired) return { ok: true, ...matched };
     const [updated] = await pool.execute('SELECT payload,tmdb_id FROM vaultcast_stalker_library WHERE id=?', [matches[0].id]);
     replacement.catalogue = { ...parse(updated[0].payload), tmdb_id: updated[0].tmdb_id };
   }
+  setStage('playback ticket lookup');
   if (typeof body.playback_ticket === 'string' && /^[a-f0-9]{32}$/.test(body.playback_ticket)) {
     const ticket = await cached(root, 'stalker_play_ticket_' + sha(body.playback_ticket));
     if (ticket?.viewer === String(viewer) && ticket.feed === feed.id && ticket.id === body.id && ticket.kind !== 'live') {
@@ -297,10 +320,12 @@ async function enqueueOffline(pool, root, feed, body, viewer) {
       replacement.playback_viewer = String(viewer);
     }
   }
+  setStage('download storage');
   const directory = await ownedDirectory(join(await realpath(join(root, 'data')), 'stalker-offline'));
   const queue = await jobLock(join(directory, 'queue.lock'));
   if (!queue) return { error: 'The download queue is busy. Try again shortly.' };
   try {
+    setStage('download queue');
     const [rows] = await pool.execute("SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%'");
     const jobs = rows.map(row => parse(row.payload));
     const existing = jobs.find(job => validId(job?.id) && job.feed === feed.id && job.item_id === body.id && job.status !== 'imported');
