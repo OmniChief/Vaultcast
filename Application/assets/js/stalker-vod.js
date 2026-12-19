@@ -1351,22 +1351,71 @@ window.VaultcastStalkerVod=function(host,options){
   var defaults={q:'',language:'',audience:'',genre:'',year:'',letter:'',availability:'',sort:'trending'};
   var filters=Object.assign({},defaults),offset=0,items=[],more=false,loading=false,positions={},providerMode='folders';
   var grid,status,next,previous,filterHost,search,filterLabel,filterPanel,facetData={},years=[];
+  var extraFilters=new Set();
   var pageCache=new Map(),filterCache={};
   function alive(token){return active&&mode==='catalogue'&&token===generation&&host.isConnected&&options.current();}
   function stop(){active=false;generation++;clearTimeout(timer);legacy.stop();}
   function snapshot(){if(mode==='provider')return providerMode==='favourites'?{kind:kind,favourites:true}:legacy.snapshot();return {catalogue:true,kind:kind,filters:Object.assign({},filters),offset:offset,scrollY:window.scrollY||0};}
+  function updateLibrarySort(){
+    if(!options.libraryMode)return;
+    var filtered=Object.keys(filters).some(function(key){return key!=='sort'&&String(filters[key]||'').trim()!=='';});
+    filters.sort=filtered?'title':'trending';
+  }
   function syncLetters(){
     if(options.mountLetters)options.mountLetters(filters.letter,function(value){
-      filters.letter=value;filters.sort=value?'title':'trending';offset=0;syncLetters();renderFilters();load(0);
+      filters.letter=value;filters.sort=value?'title':'trending';updateLibrarySort();offset=0;syncLetters();renderFilters();load(0);
     });
   }
   function change(key,value){
     filters[key]=value;offset=0;
     if(key==='letter'){filters.sort=value?'title':'trending';syncLetters();}
+    if(key!=='sort')updateLibrarySort();
     load();
   }
   function select(label,key,values){return h('label',{className:'stalker-vod-filter'},[h('span',{text:label}),h('select',{'aria-label':label,onChange:function(e){change(key,e.target.value);}},values.map(function(v){return h('option',{value:v[0],text:v[1],selected:filters[key]===String(v[0])});}))]);}
+  function renderLibraryFilters(){
+    var focused=filterHost.contains(document.activeElement)?document.activeElement.getAttribute('aria-label'):null;
+    function choices(field,label){return [['',label]].concat((facetData[field]||[]).map(function(f){return [f.value,f.value];}));}
+    var optional={
+      language:['Audio language',choices('languages','Any audio language')],
+      audience:['Audience',choices('audienceLanguages','Any audience')],
+      availability:['Availability',[['','Any availability'],['available','Available'],['unavailable','Unavailable']]],
+      letter:['First letter',[['','Any letter']].concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(function(l){return [l,l];}))],
+    };
+    Object.keys(optional).forEach(function(key){if(filters[key])extraFilters.add(key);});
+    var controls=[
+      select('Genre','genre',choices('genres','All genres')),
+      select('Year','year',[['','All years']].concat(years.map(function(y){return [String(y),String(y)];}))),
+      select('Sort','sort',[['trending','Trending'],['popular','Popular'],['title','Title A–Z'],['newest','Newest'],['oldest','Oldest']])
+    ];
+    extraFilters.forEach(function(key){
+      if(!optional[key])return;
+      var entry=optional[key];
+      controls.push(h('div',{className:'library-extra-filter'},[select(entry[0],key,entry[1]),
+        h('button',{type:'button',className:'btn ghost library-filter-remove','aria-label':'Remove '+entry[0],text:'×',onClick:function(){
+          extraFilters.delete(key);filters[key]='';updateLibrarySort();syncLetters();renderFilters();offset=0;load();
+        }})]));
+    });
+    var menu=h('details',{className:'library-add-filter'},[h('summary',{'aria-label':'Add filter',title:'Add filter',text:'+'})]);
+    var choicesHost=h('div',{className:'library-add-filter-menu'});
+    Object.keys(optional).forEach(function(key){
+      if(extraFilters.has(key))return;
+      choicesHost.appendChild(h('button',{type:'button',className:'btn ghost',text:optional[key][0],onClick:function(){
+        extraFilters.add(key);renderFilters();
+        var control=filterHost.querySelector('select[aria-label="'+optional[key][0]+'"]');if(control)control.focus();
+      }}));
+    });
+    if(choicesHost.children.length){menu.appendChild(choicesHost);controls.push(menu);}
+    if(Object.keys(filters).some(function(key){return !['q','sort'].includes(key)&&!!filters[key];}))
+      controls.push(h('button',{type:'button',className:'btn ghost library-filter-clear',text:'Clear filters',onClick:function(){
+        Object.keys(filters).forEach(function(key){if(key!=='q'&&key!=='sort')filters[key]='';});
+        updateLibrarySort();offset=0;syncLetters();renderFilters();load();
+      }}));
+    filterHost.replaceChildren.apply(filterHost,controls);
+    if(focused){var same=Array.from(filterHost.querySelectorAll('select')).find(function(el){return el.getAttribute('aria-label')===focused;});if(same)same.focus({preventScroll:true});}
+  }
   function renderFilters(){
+    if(options.libraryMode){renderLibraryFilters();return;}
     var focusedFilter=filterHost&&filterHost.contains(document.activeElement)&&document.activeElement.tagName==='SELECT'?document.activeElement.getAttribute('aria-label'):null;
     function choices(field,label){return [['',label]].concat((facetData[field]||[]).map(function(f){return [f.value,f.value+' ('+f.count+')'];}));}
     filterHost.replaceChildren(
@@ -1415,7 +1464,7 @@ window.VaultcastStalkerVod=function(host,options){
     ]);
   }
   function load(scroll,refresh){
-    clearTimeout(timer);var token=++generation;loading=true;status.textContent='Loading catalogue…';grid.setAttribute('aria-busy','true');next.disabled=true;previous.disabled=true;
+    clearTimeout(timer);var token=++generation;loading=true;status.hidden=false;status.textContent='Loading catalogue…';grid.setAttribute('aria-busy','true');next.disabled=true;previous.disabled=true;
     var params=new URLSearchParams(Object.assign({indexed:'1',kind:kind,offset:String(offset)},filters));
     var key=params.toString(),cached=pageCache.get(key),now=Date.now();
     var request=!refresh&&cached&&now-cached.time<15000?Promise.resolve(cached.data):options.api('stalker_vod_catalogue',key).then(function(data){
@@ -1425,6 +1474,7 @@ window.VaultcastStalkerVod=function(host,options){
     request.then(function(data){
       if(!alive(token))return;if(!data||!data.ok)throw Error(data&&data.error||'Could not load the catalogue.');
       items=(data.items||[]).filter(function(item){return !options.excludeLocal||!item.local;});more=!!data.hasMore;var choices=filterCache[kind];facetData=choices&&Date.now()-choices.time<300000?choices.facets:data.facets||{};years=choices&&Date.now()-choices.time<300000?choices.years:data.years||[];renderFilters();grid.replaceChildren();items.forEach(function(item){grid.appendChild(card(item));});
+      status.hidden=!!options.libraryMode&&items.length>0;
       var filtered=Object.keys(filters).some(function(k){return filters[k]!==defaults[k]&&k!=='sort';});
       status.textContent=items.length?(data.trending?'Trending + Popular · ':data.popular?'TMDB Popular · ':'')+'Titles '+(offset+1)+'–'+(offset+items.length):
         filtered?'No titles match this search.':data.indexing?'The catalogue is importing. Waiting for the first titles…':'No published titles on this page.';
@@ -1438,8 +1488,8 @@ window.VaultcastStalkerVod=function(host,options){
     }).catch(function(error){if(alive(token)){grid.replaceChildren();status.textContent=error.message;grid.appendChild(h('button',{type:'button',className:'btn',text:'Retry',onClick:function(){load(undefined,true);}}));previous.disabled=offset===0;}}).finally(function(){if(alive(token)){loading=false;grid.setAttribute('aria-busy','false');}});
   }
   function render(){
-    search=h('input',{type:'search',value:filters.q,placeholder:kind==='series'?'Search series…':'Search movies…','aria-label':'Search catalogue',onInput:function(e){filters.q=e.target.value;if(filters.q&&['trending','popular'].indexOf(filters.sort)>=0)filters.sort='title';generation++;next.disabled=previous.disabled=true;clearTimeout(timer);timer=setTimeout(function(){offset=0;load();},250);}});
-    status=h('p',{className:'muted',role:'status','aria-live':'polite'});grid=h('div',{className:'stalker-vod-grid'});filterHost=h('div',{className:'stalker-vod-filters'});filterLabel=h('summary',{text:'Filters & sort'});filterPanel=h('details',{className:'stalker-filter-panel'},[filterLabel,filterHost]);
+    search=h('input',{type:'search',value:filters.q,placeholder:kind==='series'?'Search series…':'Search movies…','aria-label':'Search catalogue',onInput:function(e){filters.q=e.target.value;if(options.libraryMode)updateLibrarySort();else if(filters.q&&['trending','popular'].indexOf(filters.sort)>=0)filters.sort='title';generation++;next.disabled=previous.disabled=true;clearTimeout(timer);timer=setTimeout(function(){offset=0;load();},250);}});
+    status=h('p',{className:'muted',role:'status','aria-live':'polite'});grid=h('div',{className:'stalker-vod-grid'});filterHost=h('div',{className:options.libraryMode?'library-filter-controls':'stalker-vod-filters'});filterLabel=h('summary',{text:'Filters & sort'});filterPanel=options.libraryMode?h('div',{},[filterHost]):h('details',{className:'stalker-filter-panel'},[filterLabel,filterHost]);
     previous=h('button',{type:'button',className:'btn ghost',text:'← Previous',onClick:function(){if(loading||offset===0)return;offset=Math.max(0,offset-48);load(0);}});
     next=h('button',{type:'button',className:'btn',text:'Next →',onClick:function(){if(loading||!more)return;offset+=48;load(0);}});
     var actions=[
@@ -1449,15 +1499,18 @@ window.VaultcastStalkerVod=function(host,options){
       h('button',{className:'btn ghost',type:'button',text:'Provider folders',onClick:function(){openProvider('folders');}}),
       h('button',{className:'btn ghost',type:'button',text:'Refresh',onClick:function(){pageCache.clear();filterCache={};load(undefined,true);}})
     ];
-    if(options.libraryMode)actions=actions.slice(0,2);
+    if(options.libraryMode)actions=[];
     if(options.manage)actions.push(h('button',{className:'btn ghost',type:'button',text:'Catalogue settings',onClick:options.manage}));
+    var form=h('form',{className:'row-actions stalker-searchbar',onSubmit:function(e){e.preventDefault();clearTimeout(timer);offset=0;load();}},
+      options.libraryMode?[search]:[search,h('button',{className:'btn primary',type:'submit',text:'Search'})]);
+    var toolbar=options.libraryMode?h('div',{className:'library-stream-toolbar'},[form,filterPanel]):null;
     var catalogue=h('div',{className:'stack'},[
-      h('div',{className:'row-head'},[h('h2',{text:kind==='series'?'Series catalogue':'Movie catalogue'})]),
-      h('form',{className:'row-actions stalker-searchbar',onSubmit:function(e){e.preventDefault();clearTimeout(timer);offset=0;load();}},
-        [search,h('button',{className:'btn primary',type:'submit',text:'Search'})]),
-      h('div',{className:'row-actions'},actions),filterPanel,status,grid,h('div',{className:'row-actions'},[previous,next])
+      options.libraryMode?null:h('div',{className:'row-head'},[h('h2',{text:kind==='series'?'Series catalogue':'Movie catalogue'})]),
+      options.libraryMode?null:form,
+      actions.length?h('div',{className:'row-actions'},actions):null,options.libraryMode?null:filterPanel,status,grid,h('div',{className:'row-actions'},[previous,next])
     ]);
     host.replaceChildren(catalogue);
+    if(toolbar&&options.mountToolbar)options.mountToolbar(toolbar);
     syncLetters();
     renderFilters();
   }

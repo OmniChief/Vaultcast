@@ -9789,6 +9789,12 @@ try {
     function start(){
       if(!current())return;
       browser=window.VaultcastStalkerVod(host,{h:h,api:liveApi,owner:owner,connections:[],excludeLocal:true,libraryMode:true,
+        mountToolbar:function(toolbar){
+          var bar=host.parentElement&&host.parentElement.querySelector('.library-source-bar');
+          if(!bar)return;
+          var previous=bar.querySelector('.library-stream-toolbar');if(previous)previous.remove();
+          bar.appendChild(toolbar);
+        },
         mountLetters:function(active,pick){
           var rail=document.getElementById('az-rail');
           if(!rail||rail.dataset.streaming!=='true'){
