@@ -6,6 +6,34 @@
   var tvSelectPicker = /(?:\bLG\b|LGE|Tizen|Web0S|WebOS|SMART-TV|SmartTV|Android TV|Google TV|AFT[A-Z0-9]*|Roku|Viera|HbbTV|NetCast|BRAVIA|Hisense|Philips)/i.test(navigator.userAgent || '') || !!window.PalmSystem;
   if(tvSelectPicker){document.documentElement.classList.add('tv-poster-device','tv-remote-device');}
   var _navSilent = false;
+  // Cycle the displayed picture size without changing the stream or playback position.
+  function attachAspectCycle(stage, video, controls, before){
+    if(!stage||!video||video.tagName!=='VIDEO')return;
+    var modes=[['Fit',0],['Fill',-1],['16:9',16/9],['4:3',4/3],['21:9',21/9]];
+    var index=0,props=['position','top','left','right','bottom','width','height','max-height','transform','object-fit'],saved={};
+    try{var stored=Number(localStorage.getItem('vaultcast-aspect'));if(Number.isInteger(stored)&&stored>=0&&stored<modes.length)index=stored;}catch(ignore){}
+    props.forEach(function(p){saved[p]=[video.style.getPropertyValue(p),video.style.getPropertyPriority(p)];});
+    var button=h('button',{type:'button',className:'btn ghost sm aspect-cycle'});
+    function reset(){props.forEach(function(p){if(saved[p][0])video.style.setProperty(p,saved[p][0],saved[p][1]);else video.style.removeProperty(p);});}
+    function paint(){
+      reset();
+      var mode=modes[index],ratio=mode[1],rect=stage.getBoundingClientRect();
+      button.textContent='Aspect: '+mode[0];button.setAttribute('aria-label','Aspect ratio: '+mode[0]+'. Cycle aspect ratio');
+      button.title='Cycle aspect ratio';
+      if(!ratio||rect.width<=0||rect.height<=0)return;
+      var width=rect.width,height=rect.height;
+      if(ratio>0){width=Math.min(width,height*ratio);height=width/ratio;}
+      var values={position:'absolute',top:'50%',left:'50%',right:'auto',bottom:'auto',width:width+'px',height:height+'px','max-height':'none',transform:'translate(-50%,-50%)','object-fit':ratio<0?'cover':'fill'};
+      Object.keys(values).forEach(function(p){video.style.setProperty(p,values[p],'important');});
+    }
+    button.onclick=function(){index=(index+1)%modes.length;try{localStorage.setItem('vaultcast-aspect',String(index));}catch(ignore){}paint();};
+    if(before&&before.parentNode===controls)controls.insertBefore(button,before);else controls.appendChild(button);
+    var observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(paint):null;
+    if(observer)observer.observe(stage);
+    window.addEventListener('resize',paint);document.addEventListener('fullscreenchange',paint);document.addEventListener('webkitfullscreenchange',paint);
+    stage._removeAspect=function(){if(observer)observer.disconnect();window.removeEventListener('resize',paint);document.removeEventListener('fullscreenchange',paint);document.removeEventListener('webkitfullscreenchange',paint);reset();};
+    paint();
+  }
   function streamPlayUrl(url){
     if (!url) return url;
     if (/^https?:\/\//i.test(url)) {
@@ -167,6 +195,7 @@
     var rbMute = h('button', { className:'btn ghost sm', type:'button', 'aria-label':'Mute', text:'🔊' });
     var rbVol = h('input', { type:'range', min:'0', max:'1', step:'0.05', value:'1', 'aria-label':'Volume', className:'player-remux-volume' });
     var remuxBar = h('div', { className:'player-remux-bar player-bar', style:'display:none' }, [rbPlay, rbRange, rbTime, rbMute, rbVol, rbFull]);
+    if(unifiedBar)attachAspectCycle(overlay,media,remuxBar,rbFull);
     var spinner = h('div', { className:'player-spinner', hidden:true, role:'status', 'aria-label':'Buffering' });
     overlay.appendChild(remuxBar); overlay.appendChild(spinner);
     function togglePlay(){ if (media.paused) { var pr = media.play(); if (pr && pr.catch) pr.catch(function(){}); } else media.pause(); }
@@ -2478,6 +2507,7 @@ function confirmDialog(message, opts){
     if (_liveCleanup) { try { _liveCleanup(); } catch (eLc) {} _liveCleanup = null; }
     var o = $('#player-overlay');
     if(o)o._closing=true;
+    if(o&&o._removeAspect)o._removeAspect();
     if(o&&o._transcodeCleanup)o._transcodeCleanup();
     if(o&&o._skipCleanup)o._skipCleanup();
     try { silenceMediaTree(o); } catch (eSil) {}
@@ -6457,6 +6487,7 @@ try {
       h('button',{className:'btn ghost sm',type:'button','aria-label':'Full screen',text:'⛶'})
     ]),playControl=bar.querySelector('button'),seekControl=bar.querySelector('[aria-label="Seek"]'),timeLabel=bar.querySelector('span'),muteControl=bar.querySelector('[aria-label="Mute"]'),volumeControl=bar.querySelector('[aria-label="Volume"]'),fullscreenControl=bar.querySelector('[aria-label="Full screen"]');
     frame.appendChild(bar);frame.classList.add('has-player-bar');
+    attachAspectCycle(frame,video,bar,fullscreenControl);
     var barTimer=null;
     function inFullscreen(){var fs=document.fullscreenElement||document.webkitFullscreenElement;return fs===frame||!!(fs&&frame.contains(fs));}
     function wakeBar(){
@@ -8446,6 +8477,7 @@ try {
       guide,
       epgFull
     ]);
+    attachAspectCycle(overlay,video,overlay.querySelector('.lp-controls'),overlay.querySelector('.lp-fullscreen'));
     if(providerContext&&list.length<2&&!providerContext.hasNextChannel)overlay.querySelectorAll('.lp-zap').forEach(function(button){button.hidden=true;});
     if(vodMode){
       shiftCluster.style.display='';
