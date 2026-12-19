@@ -369,12 +369,12 @@ CREATE TABLE IF NOT EXISTS vaultcast_stalker_library (
  id CHAR(32) CHARACTER SET ascii NOT NULL PRIMARY KEY,
  kind VARCHAR(8) CHARACTER SET ascii NOT NULL,
  title VARCHAR(500) NOT NULL, title_key CHAR(64) CHARACTER SET ascii NOT NULL,
- year SMALLINT NULL, imdb_id VARCHAR(16) CHARACTER SET ascii NOT NULL DEFAULT '',
+ year SMALLINT NULL, release_date DATE NULL, imdb_id VARCHAR(16) CHARACTER SET ascii NOT NULL DEFAULT '',
  tmdb_id VARCHAR(12) CHARACTER SET ascii NOT NULL DEFAULT '',
  available TINYINT NOT NULL DEFAULT 0, unavailable_since BIGINT NULL, payload MEDIUMTEXT NOT NULL,
  INDEX library_title(kind,title(120),id), INDEX library_title_full(kind,title,id), INDEX library_match(kind,title_key,year),
  INDEX library_imdb(kind,imdb_id), INDEX library_tmdb(kind,tmdb_id),
- INDEX library_year(kind,year), INDEX library_expiry(available,unavailable_since)
+ INDEX library_release(kind,release_date,id), INDEX library_year(kind,year), INDEX library_expiry(available,unavailable_since)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS vaultcast_stalker_offers (
  feed_id VARCHAR(120) NOT NULL, kind VARCHAR(8) CHARACTER SET ascii NOT NULL,

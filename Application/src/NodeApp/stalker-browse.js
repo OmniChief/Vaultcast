@@ -196,7 +196,7 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
   const order =
     (ranking ? 'c.available DESC,' : '') +
     (position ? '(' + position + '=0),' + position + ',' : '') +
-    (opts.sort === 'newest' ? 'c.year DESC,' : opts.sort === 'oldest' ? 'c.year IS NULL,c.year ASC,' : '') +
+    (opts.sort === 'newest' ? 'c.release_date IS NULL,c.release_date DESC,c.year DESC,' : opts.sort === 'oldest' ? 'c.release_date IS NULL,c.release_date ASC,c.year ASC,' : '') +
     'c.title ASC,c.id';
   const page =
     'SELECT c.id FROM vaultcast_stalker_library c' +

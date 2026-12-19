@@ -408,6 +408,7 @@ module.exports = function libraryWriter(decode) {
       for (const field of Object.keys(sets)) m[field] = field === 'genres' ? englishGenres(sets[field]) : unique(sets[field]);
       // Preserve IDs and lookup progress obtained independently of the provider.
       if (!m.tmdb_id && previous.tmdb_id) m.tmdb_id = previous.tmdb_id;
+      if (previous.tmdbDateChecked) { m.tmdbDateChecked = 1; m.release_date = previous.release_date || null; }
       if (previous.tmdbSearchRetryAfter) m.tmdbSearchRetryAfter = previous.tmdbSearchRetryAfter;
       if (previous.tmdbTitleRetryAfter) m.tmdbTitleRetryAfter = previous.tmdbTitleRetryAfter;
       // Provider refreshes must retain a title already resolved by TMDB.
@@ -464,7 +465,7 @@ module.exports = function libraryWriter(decode) {
     const bearer = key.length > 60 && key.split('.').length === 3;
     const pending = new Map();
     async function resolve(id) {
-      const cacheKey = 'stalker-tmdb-title-v1:' + kind + ':' + id;
+      const cacheKey = 'stalker-tmdb-title-v2:' + kind + ':' + id;
       const saved = await doc(pool, cacheKey);
       if (saved.title && saved.expires > now()) return saved;
       const url = new URL('https://api.themoviedb.org/3/' + (kind === 'series' ? 'tv' : 'movie') + '/' + id);
@@ -475,7 +476,9 @@ module.exports = function libraryWriter(decode) {
       const data = await response.json();
       const title = take(data.title || data.name, 500);
       if (!title) return null;
-      const result = { title, original: data.original_title || data.original_name || '', expires: now() + 2592000 };
+      const date = kind === 'series' ? data.first_air_date : data.release_date;
+      const releaseDate = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && !String(date).startsWith('0000') ? date : null;
+      const result = { title, releaseDate, original: data.original_title || data.original_name || '', expires: now() + 2592000 };
       await save(pool, cacheKey, result);
       return result;
     }
@@ -596,7 +599,7 @@ module.exports = function libraryWriter(decode) {
     const settings = await doc(pool, 'settings');
     if (!String(settings.posters?.tmdb_api_key || '').trim()) return 0;
     const rows = await q(pool,
-      "SELECT id,kind,tmdb_id,payload FROM vaultcast_stalker_library WHERE tmdb_id<>'' AND kind IN ('vod','series') AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleResolved')),'')<>'1' AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleRetryAfter')) AS UNSIGNED),0)<=? ORDER BY id LIMIT 40",
+      "SELECT id,kind,tmdb_id,payload FROM vaultcast_stalker_library WHERE tmdb_id<>'' AND kind IN ('vod','series') AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleResolved')),'')<>'1' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbDateChecked')),'')<>'1') AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleRetryAfter')) AS UNSIGNED),0)<=? ORDER BY id LIMIT 40",
       [now()]);
     for (const kind of ['vod','series']) {
       const batch = rows.filter(row => row.kind === kind).map(row => ({...row, entry: {...parse(row.payload), tmdb_id: String(row.tmdb_id)}}));
@@ -608,7 +611,7 @@ module.exports = function libraryWriter(decode) {
           const current = (await q(connection, 'SELECT payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
           if (!current || String(current.tmdb_id) !== String(row.tmdb_id)) return;
           const entry = parse(current.payload);
-          if (entry.tmdbTitleResolved) return;
+          if (entry.tmdbTitleResolved && entry.tmdbDateChecked) return;
           if (!match?.title) {
             // Failed IDs should not block the rest of the catalogue.
             entry.tmdbTitleRetryAfter = now() + 900;
@@ -617,10 +620,12 @@ module.exports = function libraryWriter(decode) {
           }
           entry.name = match.title;
           entry.tmdbTitleResolved = 1;
+          entry.tmdbDateChecked = 1;
+          entry.release_date = match.releaseDate || null;
           delete entry.tmdbTitleRetryAfter;
           if (match.original) entry.o_name = match.original;
-          await q(connection, 'UPDATE vaultcast_stalker_library SET title=?,payload=? WHERE id=?',
-            [take(entry.name, 500), JSON.stringify(entry), row.id]);
+          await q(connection, 'UPDATE vaultcast_stalker_library SET title=?,release_date=COALESCE(?,release_date),payload=? WHERE id=?',
+            [take(entry.name, 500), match.releaseDate || null, JSON.stringify(entry), row.id]);
           if (current.year) await q(connection,
             'INSERT IGNORE INTO vaultcast_stalker_aliases(catalogue_id,title_key,year) VALUES(?,?,?)',
             [row.id, sha(title(entry.name)), current.year]);
