@@ -406,6 +406,10 @@ module.exports = function libraryWriter(decode) {
     if (!available && m) sets.genres = m.genres ?? [];
     if (m) {
       for (const field of Object.keys(sets)) m[field] = field === 'genres' ? englishGenres(sets[field]) : unique(sets[field]);
+      // Preserve IDs and lookup progress obtained independently of the provider.
+      if (!m.tmdb_id && previous.tmdb_id) m.tmdb_id = previous.tmdb_id;
+      if (previous.tmdbSearchRetryAfter) m.tmdbSearchRetryAfter = previous.tmdbSearchRetryAfter;
+      if (previous.tmdbTitleRetryAfter) m.tmdbTitleRetryAfter = previous.tmdbTitleRetryAfter;
       // Provider refreshes must retain a title already resolved by TMDB.
       if (previous.tmdbTitleResolved && previous.tmdb_id && String(previous.tmdb_id) === String(m.tmdb_id)) {
         m.name = previous.name;
@@ -521,6 +525,69 @@ module.exports = function libraryWriter(decode) {
       });
     }
     await save(pool, checkpoint, { id: rows.length < 5000 ? '' : rows.at(-1).id, complete: rows.length < 5000 });
+    return rows.length;
+  }
+  // Search only titles without an ID. Require an exact normalized name and,
+  // when known, the release year. Ambiguous results retain the provider title.
+  async function matchMissingTmdb(pool) {
+    const settings = await doc(pool, 'settings');
+    const key = String(settings.posters?.tmdb_api_key || '').trim();
+    if (!key) return 0;
+    const rows = await q(pool,
+      "SELECT id,kind,title,year FROM vaultcast_stalker_library WHERE tmdb_id='' AND kind IN ('vod','series') AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbSearchRetryAfter')) AS UNSIGNED),0)<=? ORDER BY id LIMIT 20",
+      [now()]);
+    const bearer = key.length > 60 && key.split('.').length === 3;
+    async function search(row) {
+      const name = cleanTitle(row.title).replace(/\s*\((?:19|20)\d{2}\)\s*$/, '').trim();
+      const normalized = title(name);
+      if (normalized.length < 5) return null;
+      const url = new URL('https://api.themoviedb.org/3/search/' + (row.kind === 'series' ? 'tv' : 'movie'));
+      url.searchParams.set('query', name);
+      url.searchParams.set('language', 'en-GB');
+      url.searchParams.set('include_adult', 'false');
+      if (row.year) url.searchParams.set(row.kind === 'series' ? 'first_air_date_year' : 'year', String(row.year));
+      if (!bearer) url.searchParams.set('api_key', key);
+      const candidates = new Map();
+      for (let page = 1; page <= 2; page++) {
+        url.searchParams.set('page', String(page));
+        const response = await fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {},
+          signal: AbortSignal.timeout(8000) });
+        if (!response.ok) throw new Error('TMDB search unavailable');
+        const data = await response.json();
+        if (data.total_pages > 2) return null;
+        for (const result of data.results || []) {
+          const year = String(result.release_date || result.first_air_date || '').slice(0, 4);
+          if (row.year && year !== String(row.year)) continue;
+          if (![result.title, result.name, result.original_title, result.original_name].some(v => v && title(v) === normalized)) continue;
+          if (Number.isSafeInteger(result.id) && result.id > 0) candidates.set(result.id, result);
+        }
+        if (page >= (data.total_pages || 1)) break;
+      }
+      return candidates.size === 1 ? String(candidates.keys().next().value) : null;
+    }
+    for (const row of rows) {
+      let id = null, retry = now() + 7 * 86400;
+      try { id = await search(row); }
+      catch { retry = now() + 3600; }
+      await transaction(pool, async connection => {
+        const current = (await q(connection,
+          'SELECT tmdb_id,title,payload FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
+        if (!current || current.tmdb_id || current.title !== row.title) return;
+        const entry = parse(current.payload);
+        if (id) {
+          entry.tmdb_id = id;
+          delete entry.tmdbTitleResolved;
+          delete entry.tmdbTitleRetryAfter;
+          delete entry.tmdbSearchRetryAfter;
+          await q(connection, 'UPDATE vaultcast_stalker_library SET tmdb_id=?,payload=? WHERE id=?',
+            [id, JSON.stringify(entry), row.id]);
+        } else {
+          entry.tmdbSearchRetryAfter = retry;
+          await q(connection, 'UPDATE vaultcast_stalker_library SET payload=? WHERE id=?',
+            [JSON.stringify(entry), row.id]);
+        }
+      });
+    }
     return rows.length;
   }
   // Resolve titles outside the catalogue import transaction so provider
@@ -707,6 +774,7 @@ module.exports = function libraryWriter(decode) {
     descriptive,
     metadata,
     aggregate,
+    matchMissingTmdb,
     cleanExistingTitles,
     refreshTitles,
     publish,

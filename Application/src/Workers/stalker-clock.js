@@ -103,8 +103,9 @@ module.exports = function startStalkerWorkers(root, db) {
         void guarded.run(async pool => {
           const library = require('../NodeApp/stalker-library-write')(db.services().decode);
           const cleaned = await library.cleanExistingTitles(pool);
+          const matched = await library.matchMissingTmdb(pool);
           const count = await library.refreshTitles(pool);
-          if (!count && !cleaned) nextTitles = Date.now() + 900000;
+          if (!count && !cleaned && !matched) nextTitles = Date.now() + 900000;
         }).catch(() => {}).finally(() => { titlesRunning = false; });
       }
       // Refresh shared rankings independently of viewer requests and catalogue scans.
