@@ -61,9 +61,11 @@ async function fetchPage(root, feed, parent, number, show, metadata, decode) {
     const id = String(row.id), cmd = typeof row.cmd === 'string' ? row.cmd : '';
     const numbers = Array.isArray(row.series) ? row.series :
       row.series && typeof row.series === 'object' ? Object.values(row.series) : [];
-    const seasonText = String(row.season_number ?? row.season ?? '');
-    const season = /^\d+$/.test(seasonText) ? Number(seasonText) :
-      Number(/(?:season\s*|\bS)(\d+)/i.exec(row.name ?? '')?.[1] ?? NaN);
+    const sections = [row, row.info ?? {}, row.movie_info ?? {}, row.video_info ?? {}];
+    const seasonText = sections.flatMap(section => [section.season_number, section.season])
+      .find(value => value != null && /^\d{1,4}$/.test(String(value).trim()));
+    const seasonMatch = /(?:\bseason\s*|\bS)(\d{1,3})(?=\b|E\d)/i.exec(String(row.name ?? '') + ' ' + String(row.o_name ?? ''));
+    const season = seasonText != null ? Number(seasonText) : seasonMatch ? Number(seasonMatch[1]) : NaN;
     const common = { ...library.seriesMetadata(feed, row, metadata), ...library.descriptive(row),
       feed: feed.id, connection: feed.name, showId: String(show.item_id), showName: metadata.name };
     if (Number.isFinite(season)) Object.assign(common, { season, seasonName: season ? 'Season ' + season : 'Specials' });
@@ -83,7 +85,7 @@ async function fetchPage(root, feed, parent, number, show, metadata, decode) {
       const publicId = 'series:' + id + (numbers.length ? ':' + episode : '');
       const episodeTitle = String(row.episode_titles?.[episode] ?? (!numbers.length ? row.name ?? '' : ''));
       const item = { ...common, id: publicId, kind: 'vod', playable: true,
-        episode, episodeTitle, seasonId: id,
+        episode, episodeTitle, seasonId: id, seasonGroup: numbers.length ? id : '',
         name: numbers.length ? metadata.name + ' · ' + (episodeTitle || 'Episode ' + episode) : common.name };
       await write('item:' + publicId, { cmd, series: episode, metadata: item });
       items.push(item);
