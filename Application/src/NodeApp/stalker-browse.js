@@ -253,29 +253,28 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
   }
   const hasMore = rows.length > 48;
   if (hasMore) rows.pop();
-  const offers = new Map();
-  if (rows.length) {
-    const ids = rows.map((row) => row.id);
-    const sources = await q(
-      pool,
-      'SELECT catalogue_id,feed_id,config,payload FROM vaultcast_stalker_offers FORCE INDEX (offer_title) WHERE available=1 AND catalogue_id IN (' +
-        ids.map(() => '?').join(',') +
-        ')',
-      ids,
-    );
-    const active = new Map(feeds.map((feed) => [feed.id, { config: configHash(feed), name: feed.name }]));
-    for (const row of sources) {
-      const feed = active.get(row.feed_id);
-      if (!feed || feed.config !== row.config) continue;
-      if (!offers.has(row.catalogue_id)) offers.set(row.catalogue_id, []);
-      offers.get(row.catalogue_id).push({ ...parse(row.payload), connection: feed.name });
+  // The published catalogue already contains the preferred source. Fetch
+  // alternate versions when opening a title, where playback resolves them.
+  const active = new Map(feeds.map(feed => [feed.id, feed]));
+  const missing = rows.filter(row => enabled(row.available) && !active.has(parse(row.payload).feed)).map(row => row.id);
+  const replacements = new Map();
+  if (missing.length) {
+    const offers = await q(pool,
+      'SELECT catalogue_id,feed_id,config,payload FROM vaultcast_stalker_offers FORCE INDEX (offer_title) ' +
+        'WHERE available=1 AND catalogue_id IN (' + missing.map(() => '?').join(',') + ')', missing);
+    for (const offer of offers) {
+      const feed = active.get(offer.feed_id);
+      if (feed && configHash(feed) === offer.config && !replacements.has(offer.catalogue_id))
+        replacements.set(offer.catalogue_id, { ...parse(offer.payload), connection: feed.name });
     }
   }
   const items = rows.map((row) => {
-    const sources = offers.get(row.id) ?? [],
-      available = enabled(row.available);
+    const item = parse(row.payload), available = enabled(row.available);
+    const feed = active.get(item.feed);
+    const source = feed ? { ...item, connection: feed.name } : replacements.get(row.id);
+    const sources = available && source?.id ? [source] : [];
     return {
-      ...parse(row.payload),
+      ...item,
       catalogueId: row.id,
       sources,
       available,
