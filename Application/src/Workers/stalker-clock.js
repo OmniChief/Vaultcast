@@ -30,6 +30,8 @@ module.exports = function startStalkerWorkers(root, db) {
     revision,
     running = false,
     nextTrending = 0,
+    nextTitleRefresh = 0,
+    titleRefreshRunning = false,
     first = 0,
     operations = 0;
   let flagsInitialized = false;
