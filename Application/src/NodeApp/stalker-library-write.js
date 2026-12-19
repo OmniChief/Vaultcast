@@ -488,10 +488,27 @@ module.exports = function libraryWriter(decode) {
       }
     }
   }
+  // Resolve titles outside the catalogue import transaction so provider
+  // requests cannot hold database locks while an administrator controls jobs.
+  async function refreshTitles(pool) {
+    const rows = await q(pool,
+      "SELECT id,kind,payload FROM vaultcast_stalker_library WHERE tmdb_id<>'' AND kind IN ('vod','series') AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleResolved')),'')<> '1' LIMIT 40");
+    for (const row of rows) {
+      const entry = parse(row.payload);
+      if (!entry.tmdb_id) continue;
+      await resolveTitles(pool, row.kind, [entry]);
+      if (!entry.o_name && !entry.name) continue;
+      const saved = await doc(pool, 'stalker-tmdb-title-v1:' + row.kind + ':' + entry.tmdb_id);
+      if (!saved.title) continue;
+      entry.name = saved.title;
+      entry.tmdbTitleResolved = 1;
+      await q(pool, 'UPDATE vaultcast_stalker_library SET title=?,payload=? WHERE id=?',
+        [take(entry.name, 500), JSON.stringify(entry), row.id]);
+    }
+  }
   async function publish(pool, feed, kind, generation, rows) {
     if (!rows.length) return;
     const entries = rows.map(stored => metadata(feed, parse(stored.payload), kind, stored.category));
-    await resolveTitles(pool, kind, entries);
     const changed = new Set(), unchanged = [];
     const originals = await q(
       pool,
@@ -634,6 +651,7 @@ module.exports = function libraryWriter(decode) {
     descriptive,
     metadata,
     aggregate,
+    refreshTitles,
     publish,
     reconcile,
     filters,

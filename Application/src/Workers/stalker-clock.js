@@ -98,6 +98,7 @@ module.exports = function startStalkerWorkers(root, db) {
         nextTrending = Date.now() + 900000;
         try {
           await guarded.run(async pool => {
+            await require('../NodeApp/stalker-library-write')(db.services().decode).refreshTitles(pool).catch(() => {});
             const settings = await doc(pool, 'settings');
             if (!String(settings.posters?.tmdb_api_key || '').trim()) return;
             const { trendingCatalogue, popularCatalogue, prepareCatalogue } = require('../NodeApp/stalker-browse');
