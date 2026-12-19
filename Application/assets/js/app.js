@@ -9660,13 +9660,13 @@ try {
     return type==='movies'?'vod':type==='tv'?'series':'';
   }
   function librarySourceBar(root,id,kind){
-    var mode=state._librarySource&&state._librarySource.id===id?state._librarySource.mode:'all';
+    var mode=state._librarySource&&state._librarySource.id===id&&state._librarySource.mode==='stream'?'stream':'local';
     function select(value){
       state._librarySource={id:id,mode:value};state._libraryStreamSeries=null;
       loadSection(id,state.sectionQ||'');
     }
     root.appendChild(h('div',{className:'row-actions library-source-bar',role:'group','aria-label':'Library sources'},[
-      ['all','All sources'],['local','Local files'],['stream','Streaming']].map(function(entry){
+      ['local','Local files'],['stream','Streaming']].map(function(entry){
         return h('button',{type:'button',className:'btn '+(mode===entry[0]?'primary':'ghost'),
           'aria-pressed':String(mode===entry[0]),text:entry[1],onClick:function(){select(entry[0]);}});
       })));
@@ -9744,7 +9744,7 @@ try {
     opts = opts || {};
     var append = !!opts.append;
     var streamKind=state.view==='section'?libraryStreamKind(id):'';
-    var sourceMode=state._librarySource&&state._librarySource.id===id?state._librarySource.mode:'all';
+    var sourceMode=state._librarySource&&state._librarySource.id===id&&state._librarySource.mode==='stream'?'stream':'local';
     if(streamKind&&sourceMode==='stream'&&!append){
       state.section=id;state.sectionPage=1;
       var streamRoot=opts.root||$('#section-view');
@@ -9825,11 +9825,6 @@ try {
         if (j.facets) state._sectionFacets = j.facets;
         mountVodFilter(root, id, j.facets || state._sectionFacets || null);
         if (!list.length) {
-          if(streamKind&&sourceMode==='all'&&!state.sectionQ&&!letter2&&!sectionFiltersActive()){
-            var emptyStreamHost=h('section',{className:'library-streams'},[h('h2',{text:'Streaming titles'})]);
-            root.appendChild(emptyStreamHost);mountLibraryStreams(emptyStreamHost,id,streamKind);
-            return;
-          }
           var clearBtns = [];
           if (letter2) clearBtns.push(h('button', { className:'btn', text:'Clear letter filter', onClick: function(){ selectSectionLetter(id, ''); } }));
           if (state.sectionQ) clearBtns.push(h('button', { className:'btn', text:'Clear search', onClick: function(){ state.sectionLetter=''; state.sectionSystem=''; state.sectionFilters=defaultSectionFilters(); loadSection(id, ''); var box=$('#q'); if(box) box.value=''; } }));
@@ -9882,12 +9877,6 @@ try {
           }) : h('span', { className:'muted', text:'End of catalogue' })
         ]);
         root.appendChild(foot);
-      }
-      if(streamKind&&sourceMode==='all'&&!hasMore&&!root.querySelector('.library-streams')){
-        var streamHost=h('section',{className:'library-streams'},[h('h2',{text:'Streaming titles'}),h('p',{className:'muted',text:'Additional titles from Stalker. Titles with a local match appear above.'})]);
-        root.appendChild(streamHost);
-        var browserHost=h('div',{});streamHost.appendChild(browserHost);
-        mountLibraryStreams(browserHost,id,streamKind);
       }
       setupSectionInfiniteScroll(id);
     }
