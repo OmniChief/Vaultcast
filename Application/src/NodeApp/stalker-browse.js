@@ -1,5 +1,6 @@
 'use strict';
 
+const { englishGenres, cleanPage } = require('./stalker-genres');
 const { enabled, parse, sha } = require('./account-data');
 const { cached } = require('./profile-policy');
 const { q, take, provider, groups, bound, doc, save } = require('./stalker-store');
@@ -146,10 +147,20 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
     args.push(like(term));
   }
   let join = '';
+  if (opts.genre) {
+    const requested = englishGenres([opts.genre]);
+    const stored = await cached(root, 'stalker_library_filters_v3_' + kind);
+    const aliases = [...new Set([...requested, ...(stored?.facets?.genres || [])
+      .map(f => f.value).filter(value => englishGenres([value]).some(g => requested.includes(g)))])];
+    if (!aliases.length) where.push('1=0');
+    else {
+      where.push('EXISTS (SELECT 1 FROM vaultcast_stalker_facets g WHERE g.catalogue_id=c.id AND g.facet=? AND g.value IN (' + aliases.map(() => '?').join(',') + '))');
+      args.push('genres', ...aliases);
+    }
+  }
   for (const [param, facet] of Object.entries({
     language: 'languages',
     audience: 'audienceLanguages',
-    genre: 'genres',
   })) {
     if (!enabled(opts[param])) continue;
     const value = take(library.text(opts[param]), 80);
@@ -283,7 +294,7 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
   const importing = await q(pool,
     "SELECT 1 FROM vaultcast_stalker_jobs WHERE kind=? AND status IN ('queued','running','partial') LIMIT 1", [kind]);
   const filters = await cached(root, 'stalker_library_filters_v3_' + kind);
-  return { ok: true, items, hasMore, trending: opts.sort === 'trending', popular: opts.sort === 'popular', indexing: importing.length > 0, facets: filters?.facets ?? [], years: filters?.years ?? [] };
+  return cleanPage({ ok: true, items, hasMore, trending: opts.sort === 'trending', popular: opts.sort === 'popular', indexing: importing.length > 0, facets: filters?.facets ?? [], years: filters?.years ?? [] });
 }
 
 // Shared pages are prepared in the worker. Hide library matches from viewers
@@ -310,7 +321,7 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
       if (!libraryAllowed) {
         for (const item of data.items) item.local = false;
       }
-      return data;
+      return cleanPage(data);
     }
   }
   const data = await queryIndexed(pool, root, feeds, opts, libraryAllowed, decode);

@@ -1,5 +1,6 @@
 'use strict';
 
+const { englishGenres } = require('./stalker-genres');
 const { randomBytes } = require('crypto');
 const { q, take, cache, doc, save, transaction } = require('./stalker-store');
 const { sha, now, parse, enabled } = require('./account-data');
@@ -259,7 +260,7 @@ module.exports = function libraryWriter(decode) {
       ].flatMap((match) => languages(match[1] || match[2], true)),
     );
     m.subtitleLanguages = languages(row.subtitle_languages ?? '');
-    m.genres = names(row.genres ?? row.genres_str ?? row.genre_name ?? row.genre ?? '');
+    m.genres = englishGenres(names(row.genres ?? row.genres_str ?? row.genre_name ?? row.genre ?? ''));
     if (!m.genres.length)
       for (const genre of [
         'Action',
@@ -409,7 +410,7 @@ module.exports = function libraryWriter(decode) {
         if (!enabled(m[field]) && enabled(previous[field])) m[field] = previous[field];
     if (!available && m) sets.genres = m.genres ?? [];
     if (m) {
-      for (const field of Object.keys(sets)) m[field] = unique(sets[field]);
+      for (const field of Object.keys(sets)) m[field] = field === 'genres' ? englishGenres(sets[field]) : unique(sets[field]);
       // Provider refreshes must retain a title already resolved by TMDB.
       if (previous.tmdbTitleResolved && previous.tmdb_id && String(previous.tmdb_id) === String(m.tmdb_id)) {
         m.name = previous.name;
