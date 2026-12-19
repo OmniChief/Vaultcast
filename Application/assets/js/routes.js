@@ -11,6 +11,10 @@
   function build(st){
     st = st || {};
     var v = st.view;
+    if(v==='library-content'&&st.libraryContent){
+      var c=st.libraryContent;
+      return 'library/'+enc(c.section)+'/streaming/'+enc(c.kind)+'/'+enc(c.feed)+'/'+enc(c.id)+(c.parent?'?series='+enc(c.parent):'');
+    }
     if (v === 'library') return 'library';
     if (v === 'home') return st.cinemaId ? 'home/cinema/' + enc(st.cinemaId) : (st.hubTab && st.hubTab !== 'overview' ? 'home/' + enc(st.hubTab) : '');
     if (v === 'movie' && (st.movieSlug || st.movieId)) return 'movies/' + enc(st.movieSlug || st.movieId);
@@ -102,6 +106,8 @@
       if (parts[2]) return { view:'game', system: parts[1], slug: parts[2], resolve:true, roomId:/^[a-f0-9]{16}$/.test(params.room || '') ? params.room : null };
       return { view:'play', playTab:'games', systemSlug: parts[1], resolve:true, sectionLetter:letter(params.letter) };
     }
+    if(head==='library'&&parts[1]&&parts[2]==='streaming'&&['vod','series'].includes(parts[3])&&parts[4]&&parts[5])
+      return {view:'library-content',libraryContent:{section:parts[1],kind:parts[3],feed:parts[4],id:parts[5],parent:params.series||null}};
     if (head === 'library' && parts[1]) return { view:'section', section:parts[1], sectionLetter:letter(params.letter) };
     if (head === 'collections') return parts[1] ? { view:'collection', collectionId:parts[1] } : { view:'collections', collectionsLetter:letter(params.letter) };
     if (head === 'search') return { view:'search', searchQuery: params.q || '' };

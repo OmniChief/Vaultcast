@@ -28,6 +28,7 @@
     st.playSub=state.playSub || '';st.miscTab=state.miscTab || '';st.miscSub=state.miscSub || '';
     st.roomId = state.gameLobby ? state.gameLobby.session.id : null;
     st.liveTab=state.liveTab||'now';st.liveChannel=state.liveChannel||null;
+    st.libraryContent=state.view==='library-content'?state.libraryContent:null;
     if (extra) Object.keys(extra).forEach(function(k){ st[k]=extra[k]; });
     return st;
   }
@@ -2524,7 +2525,7 @@ function confirmDialog(message, opts){
     state.sectionLetter = st.sectionLetter || '';
     state.collectionsLetter = st.collectionsLetter || '';
     state.hubTab=st.hubTab || 'overview';state.cinemaId=st.cinemaId || null;
-    state.liveTab=st.liveTab||'now';state.liveChannel=st.liveChannel||null;
+    state.liveTab=st.liveTab||'now';state.liveChannel=st.liveChannel||null;state.libraryContent=st.libraryContent||null;
     state.showSeason = st.showSeason != null ? st.showSeason : null; state.showEpisode = st.showEpisode != null ? st.showEpisode : null;
     if (st.settingsSection != null) state.settingsSection = st.settingsSection;
     if (st.playTab != null) state.playTab = st.playTab;
@@ -4945,7 +4946,7 @@ try {
     extra = extra || {};
     if (state.view === 'game' && state.gamePath && !extra.live) return R.build({ view:'play', gamePath: state.gamePath, roomId:state.gameLobby ? state.gameLobby.session.id : null });
     return R.build({ systemSlug: state.view === 'play' && state.sectionSystem ? (state.sectionSystemSlug || null) : null, view: state.view, movieSlug: state.movieSlug, movieId: state.movieId, showSlug: state.showSlug, showKey: state.showKey,
-      season: state.showSeason, episode: state.showEpisode, liveCh: extra.live || state.liveChannel || null, liveTab:state.liveTab, playTab: state.playTab, playSub: state.playSub, miscTab: state.miscTab, miscSub: state.miscSub, section: state.section,
+      season: state.showSeason, episode: state.showEpisode, liveCh: extra.live || state.liveChannel || null, liveTab:state.liveTab, libraryContent:state.libraryContent, playTab: state.playTab, playSub: state.playSub, miscTab: state.miscTab, miscSub: state.miscSub, section: state.section,
       collectionId: state.collectionId, searchQuery: state.searchQuery, settingsSection: state.settingsSection, adminTab: state.adminTab, aiTab:state.aiTab,
       sectionLetter:state.sectionLetter, collectionsLetter:state.collectionsLetter, hubTab:state.hubTab, cinemaId:state.cinemaId, requestsTab:state.requestsTab });
   }
@@ -4988,6 +4989,13 @@ try {
     }
     if (r.view === 'misc') { state.view = 'misc'; state.miscTab = r.miscTab || 'board'; state.miscSub = r.miscSub || ''; return Promise.resolve(); }
     if (r.view === 'ai') { state.view = 'ai'; state.aiTab = r.aiTab || 'images'; return Promise.resolve(); }
+    if(r.view==='library-content'){
+      var content=r.libraryContent,section=vodSections().find(function(s){return s.id===content.section;});
+      state.libraryContent=content;state.section=content.section;state.sectionType=section?section.type:(content.kind==='series'?'tv':'movies');
+      state.sectionLabel=section?section.label:content.section;state.view='library-content';
+      state.liveChannel=(content.kind==='series'?'stalker-series:':'stalker-vod:')+content.feed+':'+content.id;
+      return Promise.resolve();
+    }
     if (r.view === 'live') { state.view = 'live'; state.liveTab=r.liveCh?((/^stalker(?:-vod|-series)?:/.test(String(r.liveCh)))?'stalker':String(r.liveCh).indexOf('radio:')===0?'radio':String(r.liveCh).indexOf('iptv:')===0?'iptv':'relay'):(r.liveTab||'now'); state.liveChannel=r.liveCh||null; state._openLiveCh=null; return Promise.resolve(); }
     if (r.view === 'play' || r.view === 'game') {
       state.view = 'play'; state.playTab = r.playTab || 'games'; state.playSub = r.playSub || '';
@@ -5266,9 +5274,8 @@ try {
       [['overview','For you'],['watchlist','Watchlist'],['favourites','Favourites'],['calendar','Release calendar'],['arrivals','New episodes'],['lists','My collections'],['friends','Friends'],['cinema','Watch together'],['history','History'],['stats','Game stats'],['chat','Chat'],['inbox','Inbox']].forEach(function(t){items.push({label:t[1],chatKind:t[0]==='chat'?'dm':null,active:t[0]!=='inbox'&&(state.hubTab||'overview')===t[0],go:function(){if(t[0]==='inbox'){state.inboxPane=null;navigate('inbox');}else window.VaultcastHub.go(t[0]);}});});
     } else if (mode === 'vod') {
       items.push({ label:'Discover', active: state.view === 'library', go: function(){ navigate('library'); } });
-      if(state.settings&&state.settings.features&&state.settings.features.live&&userAreaAllowed('live'))items.push({label:'Provider movies & series',go:function(){state._stalkerStartKind='vod';goLiveTab('stalker');}});
       vodSections().forEach(function(s){
-        items.push({ label: s.label, active: (state.view === 'section' && state.section === s.id), go: function(){ navigate('section', s.id); } });
+        items.push({ label: s.label, active: ((state.view === 'section'||state.view==='library-content') && state.section === s.id), go: function(){ navigate('section', s.id); } });
       });
       items.push({ label:'Collections', active: state.view === 'collections' || state.view === 'collection', go: function(){ navigate('collections'); } });
       if (canRequestMedia()) items.push({ label:'Requests', active: state.view === 'requests', go: function(){ openRequests('discover'); } });
@@ -6267,6 +6274,21 @@ try {
     });
   }
   function openLiveChannel(id){state.liveChannel=id;state.liveTab=(/^stalker(?:-vod|-series)?:/.test(String(id)))?'stalker':String(id).indexOf('radio:')===0?'radio':String(id).indexOf('iptv:')===0?'iptv':'relay';state.view='live';pushNav();render();try{window.scrollTo(0,0);}catch(e){}}
+  function openLibraryStalkerContent(section,kind,feed,id,parent){
+    var sec=vodSections().find(function(s){return s.id===section;});
+    state.libraryContent={section:section,kind:kind,feed:feed,id:id,parent:parent||null};
+    state.section=section;state.sectionType=sec?sec.type:(kind==='series'?'tv':'movies');state.sectionLabel=sec?sec.label:section;
+    state.liveChannel=(kind==='series'?'stalker-series:':'stalker-vod:')+feed+':'+id;
+    state.view='library-content';pushNav();render();try{window.scrollTo(0,0);}catch(e){}
+  }
+  function backFromLibraryStalker(){
+    var content=state.libraryContent;
+    if(!content)return;
+    if(content.parent){openLibraryStalkerContent(content.section,'series',content.feed,content.parent);return;}
+    var section=vodSections().find(function(s){return s.id===content.section;});
+    if(section){state._librarySource={id:section.id,mode:'stream'};navigate('section',section.id);}
+    else navigate('library');
+  }
   function viewLiveChannel(id){
     var wrap=h('div',{id:'live-channel-page',className:'live-channel-page'}),player=h('div',{id:'live-channel-player',className:'detail-player live-channel-player'}),info=h('section',{id:'live-channel-information',className:'live-channel-information'});
     wrap.appendChild(h('div',{className:'row-actions live-channel-back'},[h('button',{className:'btn',text:'← Back to Live',onClick:function(){goLiveTab(String(id).indexOf('radio:')===0?'radio':'now');}})]));wrap.appendChild(player);wrap.appendChild(info);
@@ -6713,7 +6735,7 @@ try {
       var canSave=can('downloads_request')&&can('ingest_view')&&userAreaAllowed('library');
       var download=canSave?h('button',{className:'btn',text:'Download',onClick:function(e){stalkerDownloadToBrowser(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget);}}):null;
       var addLibrary=canSave?h('button',{className:'btn',text:'Add to library',onClick:function(e){stalkerSaveVideo(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget,'library',playbackTicket);}}):null;
-      watchButton=h('button',{className:'btn primary',text:'Play again',onClick:watch});
+      watchButton=h('button',{className:'btn primary',text:state.view==='library-content'?'Play':'Play again',onClick:watch});
       var favourite=stalkerVodFavouriteButton(item,item.showName?'series':'vod',feed),tmdbCard=null,tmdbPoster=tmdbInfo&&tmdbInfo.poster||item.poster;
       if(tmdbInfo&&tmdbInfo.found){var facts=[tmdbInfo.year,tmdbInfo.genres&&tmdbInfo.genres.join(', '),tmdbInfo.runtime?tmdbInfo.runtime+' min':'',tmdbInfo.rating?'★ '+Number(tmdbInfo.rating).toFixed(1):'',tmdbInfo.director&&tmdbInfo.director.length?'Directed by '+tmdbInfo.director.join(', '):'',tmdbInfo.cast&&tmdbInfo.cast.length?'Cast: '+tmdbInfo.cast.join(', '):''].filter(Boolean).join(' · ');tmdbCard=h('section',{className:'stalker-tmdb-metadata'},[h('h2',{text:tmdbInfo.title||'TMDB details'}),facts?h('p',{className:'muted',text:facts}):null,tmdbInfo.overview?h('p',{text:tmdbInfo.overview}):null,h('a',{href:tmdbInfo.url,target:'_blank',rel:'noopener',text:'View on TMDB'})]);}
       else if(tmdbPending)tmdbCard=h('p',{className:'muted',text:'Looking up title details on TMDB…'});
@@ -6807,8 +6829,9 @@ try {
         lookupPending=false;lookupMessage=results.length||copies.length>1?'':'No other matching title found in this language group.';paint();
       });
     }
-    wrap.appendChild(h('div',{className:'row-actions live-channel-back'},[h('button',{className:'btn',text:'← Back to catalogue',onClick:function(){
+    wrap.appendChild(h('div',{className:'row-actions live-channel-back'},[h('button',{className:'btn',text:state.view==='library-content'?'← Back to Library':'← Back to catalogue',onClick:function(){
       attempt++;closePlayer();
+      if(state.view==='library-content'){backFromLibraryStalker();return;}
       if(state._stalkerSeriesReturn&&state._stalkerSeriesReturn.video===id){var seriesReturn=state._stalkerSeriesReturn.series;state._stalkerSeriesReturn=null;openLiveChannel(seriesReturn);return;}
       if(hint&&hint.feed===feed&&hint.item.id===itemId&&hint.searchQuery){runGlobalSearch(hint.searchQuery);return;}
       var back=state._libraryStalkerReturn;state._libraryStalkerReturn=null;
@@ -6823,7 +6846,7 @@ try {
     // This moves the same media element, preserving the provider session and position.
     var displayed=shell(wrap);
     var resumed=restoreMiniVideo('stalker-vod:'+id,host);if(resumed)status.textContent='';
-    else if(!(hint&&hint.feed===feed&&hint.item.id===itemId&&hint.detailsOnly))setTimeout(function(){if(current()&&watchButton)watchButton.click();},0);
+    else if(state.view!=='library-content'&&!(hint&&hint.feed===feed&&hint.item.id===itemId&&hint.detailsOnly))setTimeout(function(){if(current()&&watchButton)watchButton.click();},0);
     return displayed;
   }
   function viewStalkerSeries(id){
@@ -6852,6 +6875,10 @@ try {
         (result.items||[]).forEach(function(ep){
           list.appendChild(h('button',{className:'btn ghost',text:ep.name||'Episode',onClick:function(){
             if(!ep.playable){load(ep.id,1,trail.concat([{parent:parent,page:page}]));return;}
+            if(state.view==='library-content'){
+              state._stalkerVodHint={feed:feed,item:ep,detailsOnly:true};
+              openLibraryStalkerContent(state.libraryContent.section,'vod',feed,ep.id,seriesId);return;
+            }
             state._stalkerSeriesReturn={series:id,video:'stalker-vod:'+feed+':'+ep.id};
             state._stalkerVodHint={feed:feed,item:ep,detailsOnly:true};
             openLiveChannel('stalker-vod:'+feed+':'+ep.id);
@@ -6864,6 +6891,7 @@ try {
       }).catch(function(error){if(current()&&token===generation)episodes.replaceChildren(h('p',{className:'bad',text:error.message}));});
     }
     wrap.appendChild(h('div',{className:'row-actions live-channel-back'},[h('button',{className:'btn',text:'← Back',onClick:function(){
+      if(state.view==='library-content'){backFromLibraryStalker();return;}
       if(hint&&hint.feed===feed&&hint.id===seriesId&&hint.libraryId){
         state._libraryStalkerReturn=null;state._librarySource={id:hint.libraryId,mode:'stream'};navigate('section',hint.libraryId);
       }
@@ -9735,13 +9763,12 @@ try {
     function current(){return host.isConnected&&state.view==='section'&&state.section===id&&owner===(state.user&&state.user.id);}
     function open(source,item){
       if(!current())return;
-      state._libraryStalkerReturn={id:id};
       if(item.playable){
         state._stalkerVodHint={feed:source,item:item,detailsOnly:true};
-        openLiveChannel('stalker-vod:'+source+':'+item.id);return;
+        openLibraryStalkerContent(id,'vod',source,item.id);return;
       }
       state._stalkerSeriesHint={feed:source,id:item.id,item:item,libraryId:id};
-      openLiveChannel('stalker-series:'+source+':'+item.id);
+      openLibraryStalkerContent(id,'series',source,item.id);
     }
     function showSeries(source,item){
         if(browser)browser.stop();
@@ -10408,12 +10435,14 @@ try {
     var source=(item.sources||[])[0];
     function open(){
       if(!source)return;
+      var section=vodSections().find(function(s){return s.type===(kind==='vod'?'movies':'tv');});
+      var sectionId=section?section.id:(kind==='vod'?'movies':'tvshows');
       if(kind==='vod'){
         state._stalkerVodHint={feed:source.feed,item:Object.assign({},item,source,{sources:item.sources}),detailsOnly:true,searchQuery:state.searchQuery};
-        openLiveChannel('stalker-vod:'+source.feed+':'+source.id);return;
+        openLibraryStalkerContent(sectionId,'vod',source.feed,source.id);return;
       }
       state._stalkerSeriesHint={feed:source.feed,id:source.id,item:Object.assign({},item,source),query:state.searchQuery};
-      openLiveChannel('stalker-series:'+source.feed+':'+source.id);
+      openLibraryStalkerContent(sectionId,'series',source.feed,source.id);
     }
     return h('button',{className:'stalker-vod-card stalker-vod-card-button',type:'button',disabled:!source,onClick:open},[
       h('span',{className:'stalker-vod-poster-frame'},[h('span',{className:'stalker-vod-cover'},[
@@ -18245,9 +18274,10 @@ function viewCollectionDetail(){
     applyTheme();
     var root = $('#app');
     if (state.home && state.user && state.user.role !== 'admin') {
-      var requiredArea = /^(?:show|movie|collections|collection|colmember)$/.test(state.view) ? 'library'
+      var requiredArea = /^(?:show|movie|collections|collection|colmember|library-content)$/.test(state.view) ? 'library'
         : (/^(?:game|play)$/.test(state.view) ? 'games' : (state.view === 'live' ? 'live' : (state.view === 'section' ? (state.sectionType === 'roms' ? 'games' : 'library') : null)));
       if (requiredArea && !userAreaAllowed(requiredArea)) {state.view = 'settings';state.settingsSection = 'account';}
+      if(state.view==='library-content'&&!userAreaAllowed('live')){state.view='library';state.libraryContent=null;}
       if (state.view === 'search' && !userAreaAllowed('library') && !userAreaAllowed('games')) {state.view = 'settings';state.settingsSection = 'account';}
       if (state.view === 'library' && !userAreaAllowed('library')) {
         if (userAreaAllowed('live') && state.home.features && state.home.features.live) state.view = 'live';
@@ -18307,6 +18337,9 @@ function viewCollectionDetail(){
     if (state.view === 'home') root.appendChild(window.VaultcastHub.view());
     else if (state.view === 'library') root.appendChild(viewHome());
     else if (state.view === 'section') root.appendChild(viewSection());
+    else if(state.view==='library-content'&&state.libraryContent&&state.liveChannel){
+      root.appendChild(state.libraryContent.kind==='series'?viewStalkerSeries(state.liveChannel):viewStalkerVod(state.liveChannel));
+    }
     else if (state.view === 'show') root.appendChild(viewShow());
     else if (state.view === 'movie' || state.view === 'game') root.appendChild(viewMovie());
     else if (state.view === 'search') root.appendChild(viewSearch());
