@@ -189,7 +189,7 @@ module.exports = function catalogueWorker(db, root) {
             // A title can belong to several named folders and to All. Record
             // every membership, but publish each provider ID once per scan.
             const known = await q(connection,
-              'SELECT item_id FROM vaultcast_stalker_offers WHERE feed_id=? AND kind=? AND generation=? AND item_id IN (' +
+              'SELECT item_id FROM vaultcast_stalker_offers FORCE INDEX (PRIMARY) WHERE feed_id=? AND kind=? AND generation=? AND item_id IN (' +
                 batch.map(() => '?').join(',') + ')',
               [...key(job), ...batch.map(row => String(row.id))]);
             const published = new Set(known.map(row => String(row.item_id)));
