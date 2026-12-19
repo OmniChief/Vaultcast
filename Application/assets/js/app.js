@@ -10356,9 +10356,11 @@ try {
   }
   function runGlobalSearch(q,page){
     q = (q || '').trim();page=Math.max(1,Number(page)||1);
+    if(q!==state.searchQuery||!state.searchSource)state.searchSource='local';
     var serial=++globalSearchSerial,searchOwner=state.user&&state.user.id;
     state.searchQuery = q;
     state.searchRss = null;
+    state.searchRssBusy = false;
     state.searchStreaming = null;
     state.view = 'search';
     if (!q) {
@@ -10396,10 +10398,12 @@ try {
     if(!canSearchRss())return;
     q = (q || state.searchQuery || '').trim();
     if (!q) return toast('Enter a search query first');
-    state.searchBusy = true;
+    state.searchRssBusy = true;
+    var serial=globalSearchSerial;
     render();
     api('/search/rss', { method:'POST', body:{ query:q, kind:'auto' } }).then(function(r){
-      state.searchBusy = false;
+      if(serial!==globalSearchSerial)return;
+      state.searchRssBusy = false;
       state.searchRss = r;
       if (!r.ok) {
         var msg = r.reason || r.error || 'RSS search failed';
@@ -10412,7 +10416,8 @@ try {
       }
       render();
     }).catch(function(e){
-      state.searchBusy = false;
+      if(serial!==globalSearchSerial)return;
+      state.searchRssBusy = false;
       toast(String(e), { kind:'bad' });
       render();
     });
@@ -10439,65 +10444,36 @@ try {
   }
 
   function viewSearch(){
-    var q = state.searchQuery || '';
-    var res = state.searchResult || { catalogue:[], count:0, weak:true };
-    var rss = canSearchRss() ? state.searchRss : null;
-    var kids = [
-      h('div', { className:'hero' }, [
-        h('h1', { text: q ? ('Search: '+q) : 'Search' }),
-        h('p', { className:'muted', text: state.searchBusy ? 'Searching…' : (
-          (res.count||0)+' catalogue hit'+(res.count===1?'':'s')
-          + (res.weak && canSearchRss() ? ' · Search download sources' : '')
-        ) })
-      ])
-    ];
-    if (state.searchBusy && !(res.catalogue||[]).length) {
-      kids.push(pendingContent({ className:'muted', style:'padding:0 20px', }));
-    } else if (!(res.catalogue||[]).length) {
-      kids.push(emptyState(
-        q ? 'No catalogue matches' : 'Type a title to search',
-        q ? 'Try a different title or check your library filters.' : 'Press / then type. Catalogue results appear first.',
-        (function(){
-          var acts = [];
-          if (q && canCreateMediaRequest()) acts.push(h('button', { className:'btn primary', type:'button', text:'Request “'+(q.length > 40 ? q.slice(0, 40)+'…' : q)+'”', onClick: function(){ openRequests('discover', { type:'movie', q:q }); } }));
-          if (canSearchRss() && q && res.rss_fallback_enabled !== false) acts.push(h('button', { className:'btn' + (acts.length ? '' : ' primary'), text: state.searchBusy?'Searching RSS…':'Search RSS / downloads', onClick: function(){ runRssSearch(q); } }));
-          return acts.length ? acts : null;
-        })()
-      ));
-    } else {
-      kids.push(h('section', { className:'row' }, [
-        h('div', { className:'row-head' }, [
-          h('h2', { text:'In your catalogue' }),
-          h('span', { className:'meta', text: String(res.total || res.count || 0) })
-        ]),
-        h('div', { className:'grid' }, (res.catalogue||[]).map(function(it){ return cardEl(it); }))
-      ]));
-      if((res.page||1)>1||res.has_more)kids.push(h('div',{className:'row-actions',style:'padding:0 var(--gutter) 24px'},[
-        h('button',{className:'btn ghost',type:'button',text:'Previous',disabled:!!state.searchBusy||(res.page||1)<=1,onClick:function(){runGlobalSearch(q,(res.page||1)-1);}}),
-        h('span',{className:'muted',text:'Page '+(res.page||1)+' · '+(res.total||0)+' matches'}),
-        h('button',{className:'btn primary',type:'button',text:'Next',disabled:!!state.searchBusy||!res.has_more,onClick:function(){runGlobalSearch(q,(res.page||1)+1);}})
-      ]));
-      if (q && res.weak && canCreateMediaRequest()) {
-        kids.push(h('div', { className:'panel mreq-cta', style:'margin:8px 20px' }, [
-          h('p', { className:'muted', text:'Not what you were after? Ask for it and you’ll hear back in your inbox.' }),
-          h('div', { className:'row-actions' }, [h('button', { className:'btn', type:'button', text:'Request a film or show', onClick: function(){ openRequests('discover', { type:'movie', q:q }); } })])
-        ]));
-      }
-      if (canSearchRss() && (res.weak || res.rss_fallback_enabled)) {
-        kids.push(h('div', { className:'panel', style:'margin:8px 20px' }, [
-          h('p', { className:'muted', text:'Catalogue results are limited. Optionally search RSS for preferred qualities (admin: min seeds, qualities, languages).' }),
-          h('div', { className:'row-actions' }, [
-            h('button', {
-              className:'btn',
-              text: state.searchBusy ? 'Searching…' : 'Search RSS for 720p/1080p',
-              disabled: !!state.searchBusy,
-              onClick: function(){ runRssSearch(q); }
-            })
-          ])
-        ]));
-      }
+    var q=state.searchQuery||'',res=state.searchResult||{catalogue:[],count:0};
+    var rss=canSearchRss()?state.searchRss:null;
+    var source=state.searchSource==='stream'&&state.searchStreaming?'stream':'local';
+    var kids=[h('div',{className:'hero'},[h('h1',{text:q?'Search: '+q:'Search'})])];
+    if(!q)kids.push(h('p',{className:'muted',style:'padding:0 var(--gutter)',text:'Enter a film or show title in the search bar.'}));
+    if(q){
+      var controls=h('div',{className:'row-actions',style:'padding:0 var(--gutter) 18px',role:'group','aria-label':'Search sources'});
+      [['local','Local'],['stream','Streaming']].forEach(function(pair){
+        if(pair[0]==='stream'&&!state.searchStreaming)return;
+        controls.appendChild(h('button',{type:'button',className:'btn '+(source===pair[0]?'primary':'ghost'),
+          'aria-pressed':String(source===pair[0]),text:pair[1],onClick:function(){state.searchSource=pair[0];render();}}));
+      });
+      kids.push(controls);
     }
-    if(q&&state.searchStreaming){
+    if(q&&source==='local'){
+      var local=h('section',{className:'row'},[h('div',{className:'row-head'},[h('h2',{text:'Local'}),h('span',{className:'meta',text:state.searchBusy?'':String(res.total||res.count||0)})])]);
+      if(state.searchBusy)local.appendChild(pendingContent());
+      else if(res.ok===false)local.appendChild(h('p',{className:'muted',text:res.error||'Local search unavailable.'}));
+      else if(!(res.catalogue||[]).length)local.appendChild(h('p',{className:'muted',style:'padding:0 var(--gutter)',text:'No local matches.'}));
+      else {
+        local.appendChild(h('div',{className:'grid'},res.catalogue.map(function(it){return cardEl(it);})));
+        if((res.page||1)>1||res.has_more)local.appendChild(h('div',{className:'row-actions',style:'padding:12px var(--gutter)'},[
+          h('button',{className:'btn ghost',text:'Previous',disabled:(res.page||1)<=1,onClick:function(){runGlobalSearch(q,(res.page||1)-1);}}),
+          h('span',{className:'muted',text:'Page '+(res.page||1)}),
+          h('button',{className:'btn ghost',text:'Next',disabled:!res.has_more,onClick:function(){runGlobalSearch(q,(res.page||1)+1);}})
+        ]));
+      }
+      kids.push(local);
+    }
+    if(q&&source==='stream'&&state.searchStreaming){
       ['vod','series'].forEach(function(kind){
         var result=state.searchStreaming[kind];
         var heading=kind==='vod'?'Streaming films':'Streaming TV shows';
@@ -10528,6 +10504,9 @@ try {
         kids.push(section);
       });
     }
+    if(q&&canSearchRss())kids.push(h('div',{className:'row-actions',style:'padding:20px var(--gutter)'},[
+      h('button',{className:'btn ghost',type:'button',text:state.searchRssBusy?'Searching…':'Search RSS / downloads',disabled:!!state.searchRssBusy,onClick:function(){runRssSearch(q);}})
+    ]));
     if (rss) {
       if (!rss.ok) {
         kids.push(h('div', { className:'panel', style:'margin:8px 20px' }, [
