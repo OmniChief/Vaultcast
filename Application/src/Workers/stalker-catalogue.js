@@ -478,6 +478,24 @@ module.exports = function catalogueWorker(db, root) {
       );
       return { busy: true };
     }
+    // Recover a reset whose purge completed before any titles were imported.
+    // Queue once without deleting catalogue data or changing folder choices.
+    if (initial.reset.state === 'complete' && !initial.reset.recoveryQueued && feeds.size) {
+      await database(pool => transaction(pool, async connection => {
+        const reset = await doc(connection, 'stalker-catalogue-reset');
+        if (reset.state !== 'complete' || reset.recoveryQueued) return;
+        const existing = await q(connection, 'SELECT id FROM vaultcast_stalker_library LIMIT 1');
+        if (existing.length) return;
+        for (const feed of feeds.values()) {
+          for (const kind of ['vod', 'series']) {
+            const jobs = await q(connection, 'SELECT status FROM vaultcast_stalker_jobs WHERE feed_id=? AND kind=? FOR UPDATE', [feed.id, kind]);
+            if (!jobs.length || !['queued','running','partial','waiting'].includes(jobs[0].status))
+              await queue(connection, root, feed, kind, true);
+          }
+        }
+        await save(connection, 'stalker-catalogue-reset', { ...reset, recoveryQueued: now() });
+      }));
+    }
     if (now() - lastMaintenance >= 60) {
       await maintenance(feeds, initial.jobs);
       lastMaintenance = now();

@@ -98,7 +98,6 @@ module.exports = function startStalkerWorkers(root, db) {
         nextTrending = Date.now() + 900000;
         try {
           await guarded.run(async pool => {
-            await require('../NodeApp/stalker-library-write')(db.services().decode).refreshTitles(pool).catch(() => {});
             const settings = await doc(pool, 'settings');
             if (!String(settings.posters?.tmdb_api_key || '').trim()) return;
             const { trendingCatalogue, popularCatalogue, prepareCatalogue } = require('../NodeApp/stalker-browse');
@@ -114,6 +113,12 @@ module.exports = function startStalkerWorkers(root, db) {
             }
           });
         } catch (_) { /* Retry on the next scheduled refresh. */ }
+      }
+      if (!titleRefreshRunning && Date.now() >= nextTitleRefresh) {
+        nextTitleRefresh = Date.now() + 900000;
+        titleRefreshRunning = true;
+        guarded.run(async pool => require('../NodeApp/stalker-library-write')(db.services().decode).refreshTitles(pool))
+          .catch(() => {}).finally(() => { titleRefreshRunning = false; });
       }
       const start = first;
       for (let index = 0; index < workers.length; index++) {
