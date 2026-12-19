@@ -9642,7 +9642,8 @@ try {
   // Browse the shared Stalker index from Library without importing provider
   // streams as local files. Local matches stay in the normal Library grid.
   function libraryStreamKind(id){
-    if(!state.settings||!state.settings.features||!state.settings.features.live||!userAreaAllowed('live'))return '';
+    var features=(state.home&&state.home.features)||(state.settings&&state.settings.features)||{};
+    if(features.live===false||!userAreaAllowed('live'))return '';
     var sec=(state.home&&state.home.sections||[]).find(function(s){return s.id===id;});
     var type=sec?sec.type:state.sectionType;
     return type==='movies'?'vod':type==='tv'?'series':'';
