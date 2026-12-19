@@ -9,36 +9,30 @@ const libraryWriter = require('./stalker-library-write');
 const like = (value) => '%' + value.replace(/[!%_]/g, '!$&') + '%';
 
 async function localMatches(pool, items, kind, title) {
-  const selects = [],
-    args = [];
-  for (const item of items) {
-    const imdb = String(item.imdb_id ?? ''),
-      tmdb = String(item.tmdb_id ?? ''),
-      year = Number(item.year) || 0;
-    if (!imdb && !tmdb && !year) continue;
-    selects.push(
-      'SELECT ? AS id, CONVERT(? USING ascii) AS imdb_id, CONVERT(? USING ascii) AS tmdb_id, ' +
-        'CONVERT(? USING ascii) AS title_key, CAST(? AS SIGNED) AS year',
-    );
-    args.push(item.catalogueId, imdb, tmdb, year ? sha(title(item.o_name ?? item.name)) : '', year);
+  const entries = items.map(item => ({
+    id: item.catalogueId, imdb: String(item.imdb_id || ''), tmdb: String(item.tmdb_id || ''),
+    year: Number(item.year) || 0, key: item.year ? sha(title(item.o_name ?? item.name)) : '',
+  }));
+  const matched = new Set();
+  const lookups = [
+    ['local_imdb', 'imdb_id', [...new Set(entries.map(e => e.imdb).filter(Boolean))]],
+    ['local_tmdb', 'tmdb_id', [...new Set(entries.map(e => e.tmdb).filter(Boolean))]],
+    ['local_title', 'title_key', [...new Set(entries.map(e => e.key).filter(Boolean))]],
+  ];
+  for (const [index, field, values] of lookups) {
+    if (!values.length) continue;
+    const rows = await q(pool,
+      'SELECT l.imdb_id,l.tmdb_id,l.title_key,l.year FROM vaultcast_stalker_local l FORCE INDEX (' + index +
+      ') JOIN vaultcast_items i ON i.id=l.item_id WHERE l.kind=? AND l.' + field + ' IN (' +
+      values.map(() => '?').join(',') + ')', [kind, ...values]);
+    for (const row of rows) for (const entry of entries) {
+      if ((entry.imdb && row.imdb_id && entry.imdb !== row.imdb_id) ||
+          (entry.tmdb && row.tmdb_id && entry.tmdb !== row.tmdb_id)) continue;
+      if ((entry.imdb && entry.imdb === row.imdb_id) || (entry.tmdb && entry.tmdb === row.tmdb_id) ||
+          (entry.year && entry.year === Number(row.year) && entry.key === row.title_key)) matched.add(entry.id);
+    }
   }
-  if (!selects.length) return new Set();
-  const alternatives = [
-    "p.imdb_id<>'' AND l.imdb_id=p.imdb_id",
-    "p.tmdb_id<>'' AND l.tmdb_id=p.tmdb_id",
-    'p.year<>0 AND l.title_key=p.title_key AND l.year=p.year',
-  ].map(
-    (match) =>
-      'EXISTS (SELECT 1 FROM vaultcast_stalker_local l JOIN vaultcast_items i ON i.id=l.item_id WHERE l.kind=? AND ' +
-      match +
-      " AND (p.imdb_id='' OR l.imdb_id='' OR l.imdb_id=p.imdb_id) AND (p.tmdb_id='' OR l.tmdb_id='' OR l.tmdb_id=p.tmdb_id))",
-  );
-  const rows = await q(
-    pool,
-    'SELECT p.id FROM (' + selects.join(' UNION ALL ') + ') p WHERE ' + alternatives.join(' OR '),
-    [...args, kind, kind, kind],
-  );
-  return new Set(rows.map((row) => row.id));
+  return matched;
 }
 
 // Resolve a local item to one unambiguous published Stalker title. Provider
@@ -293,7 +287,7 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
 // Shared pages are prepared in the worker. Hide library matches from viewers
 // without library permission before returning a page.
 function preparedKey(kind, sort, offset) {
-  return 'stalker-prepared-v2:' + kind + ':' + sort + ':' + offset;
+  return 'stalker-prepared-v3:' + kind + ':' + sort + ':' + offset;
 }
 function feedSignature(feeds) {
   return sha(JSON.stringify(feeds.map(feed => [feed.id, configHash(feed)]).sort((a,b) => a[0].localeCompare(b[0]))));
@@ -309,7 +303,7 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
   const kind = opts.kind === 'series' ? 'series' : 'vod';
   if (commonPage(opts)) {
     const page = await doc(pool, preparedKey(kind, opts.sort, Number(opts.offset || 0)));
-    if (page.signature === feedSignature(feeds) && page.created > Date.now() - (page.data?.indexing ? 60000 : 900000) && page.data?.ok) {
+    if (page.signature === feedSignature(feeds) && page.created > Date.now() - 1800000 && page.data?.ok) {
       const data = page.data;
       if (!libraryAllowed) {
         for (const item of data.items) item.local = false;
