@@ -10356,7 +10356,6 @@ try {
   }
   function runGlobalSearch(q,page){
     q = (q || '').trim();page=Math.max(1,Number(page)||1);
-    if(q!==state.searchQuery||!state.searchSource)state.searchSource='local';
     var serial=++globalSearchSerial,searchOwner=state.user&&state.user.id;
     state.searchQuery = q;
     state.searchRss = null;
@@ -10446,19 +10445,9 @@ try {
   function viewSearch(){
     var q=state.searchQuery||'',res=state.searchResult||{catalogue:[],count:0};
     var rss=canSearchRss()?state.searchRss:null;
-    var source=state.searchSource==='stream'&&state.searchStreaming?'stream':'local';
     var kids=[h('div',{className:'hero'},[h('h1',{text:q?'Search: '+q:'Search'})])];
     if(!q)kids.push(h('p',{className:'muted',style:'padding:0 var(--gutter)',text:'Enter a film or show title in the search bar.'}));
     if(q){
-      var controls=h('div',{className:'row-actions',style:'padding:0 var(--gutter) 18px',role:'group','aria-label':'Search sources'});
-      [['local','Local'],['stream','Streaming']].forEach(function(pair){
-        if(pair[0]==='stream'&&!state.searchStreaming)return;
-        controls.appendChild(h('button',{type:'button',className:'btn '+(source===pair[0]?'primary':'ghost'),
-          'aria-pressed':String(source===pair[0]),text:pair[1],onClick:function(){state.searchSource=pair[0];render();}}));
-      });
-      kids.push(controls);
-    }
-    if(q&&source==='local'){
       var local=h('section',{className:'row'},[h('div',{className:'row-head'},[h('h2',{text:'Local'}),h('span',{className:'meta',text:state.searchBusy?'':String(res.total||res.count||0)})])]);
       if(state.searchBusy)local.appendChild(pendingContent());
       else if(res.ok===false)local.appendChild(h('p',{className:'muted',text:res.error||'Local search unavailable.'}));
@@ -10473,11 +10462,12 @@ try {
       }
       kids.push(local);
     }
-    if(q&&source==='stream'&&state.searchStreaming){
+    if(q&&state.searchStreaming){
+      var streaming=h('section',{className:'row'},[h('div',{className:'row-head'},[h('h2',{text:'Streaming'})])]);
       ['vod','series'].forEach(function(kind){
         var result=state.searchStreaming[kind];
-        var heading=kind==='vod'?'Streaming films':'Streaming TV shows';
-        var section=h('section',{className:'row'},[h('div',{className:'row-head'},[h('h2',{text:heading})])]);
+        var heading=kind==='vod'?'Films':'TV shows';
+        var section=h('div',{className:'search-stream-section'},[h('div',{className:'row-head'},[h('h3',{text:heading})])]);
         if(!result)section.appendChild(pendingContent());
         else if(result.error)section.appendChild(h('p',{className:'muted',text:result.error}));
         else if(!(result.items||[]).length)section.appendChild(h('p',{className:'muted',text:'No streaming matches.'}));
@@ -10501,8 +10491,9 @@ try {
             section.appendChild(more);
           }
         }
-        kids.push(section);
+        streaming.appendChild(section);
       });
+      kids.push(streaming);
     }
     if(q&&canSearchRss())kids.push(h('div',{className:'row-actions',style:'padding:20px var(--gutter)'},[
       h('button',{className:'btn ghost',type:'button',text:state.searchRssBusy?'Searching…':'Search RSS / downloads',disabled:!!state.searchRssBusy,onClick:function(){runRssSearch(q);}})
