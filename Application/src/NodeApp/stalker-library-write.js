@@ -1,5 +1,6 @@
 'use strict';
 
+const { cleanTitle } = require('./stalker-title');
 const { englishGenres } = require('./stalker-genres');
 const { randomBytes } = require('crypto');
 const { q, take, cache, doc, save, transaction } = require('./stalker-store');
@@ -10,13 +11,7 @@ module.exports = function libraryWriter(decode) {
   const endpoints = new WeakMap();
   const text = (value) =>
     value == null || typeof value === 'object' ? '' : decode(String(value).replace(/<[^>]*>/g, '')).trim();
-  const displayTitle = (value) =>
-    text(value)
-      .replace(
-        /^(?:(?:4k|uhd|fhd|hd|sd|2160p|1080p|720p|en|eng|uk|us|fr|de|es|it|nl|ru|pt|ar|hi|tr|gr|el|nf|netflix|amz|amazon|hbo|max)\s*[-|:]\s*)+/iu,
-        '',
-      )
-      .trim();
+  const displayTitle = (value) => cleanTitle(text(value));
   const title = (value) =>
     displayTitle(value)
       .toLowerCase()
@@ -495,6 +490,39 @@ module.exports = function libraryWriter(decode) {
     }
     return pending;
   }
+  // Repair older provider-prefixed titles in bounded batches. Keep matching IDs
+  // intact and queue TMDB resolution for affected titles with a known ID.
+  async function cleanExistingTitles(pool) {
+    const checkpoint = 'stalker-clean-titles-v1';
+    const cursor = await doc(pool, checkpoint, { id: '', complete: false });
+    if (cursor.complete) return 0;
+    const rows = await q(pool,
+      "SELECT id,title FROM vaultcast_stalker_library WHERE id>? AND kind IN ('vod','series') ORDER BY id LIMIT 5000",
+      [cursor.id || '']);
+    for (const row of rows) {
+      if (cleanTitle(row.title) === row.title) continue;
+      await transaction(pool, async connection => {
+        const current = (await q(connection,
+          'SELECT title,payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
+        if (!current) return;
+        const name = cleanTitle(current.title);
+        if (name === current.title) return;
+        const entry = parse(current.payload);
+        entry.name = name;
+        if (current.tmdb_id) {
+          delete entry.tmdbTitleResolved;
+          delete entry.tmdbTitleRetryAfter;
+        }
+        await q(connection, 'UPDATE vaultcast_stalker_library SET title=?,payload=? WHERE id=?',
+          [take(name, 500), JSON.stringify(entry), row.id]);
+        if (current.year) await q(connection,
+          'INSERT IGNORE INTO vaultcast_stalker_aliases(catalogue_id,title_key,year) VALUES(?,?,?)',
+          [row.id, sha(title(name)), current.year]);
+      });
+    }
+    await save(pool, checkpoint, { id: rows.length < 5000 ? '' : rows.at(-1).id, complete: rows.length < 5000 });
+    return rows.length;
+  }
   // Resolve titles outside the catalogue import transaction so provider
   // requests cannot hold database locks while an administrator controls jobs.
   async function refreshTitles(pool) {
@@ -679,6 +707,7 @@ module.exports = function libraryWriter(decode) {
     descriptive,
     metadata,
     aggregate,
+    cleanExistingTitles,
     refreshTitles,
     publish,
     reconcile,
