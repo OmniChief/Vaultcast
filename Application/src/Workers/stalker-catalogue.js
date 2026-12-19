@@ -92,7 +92,7 @@ module.exports = function catalogueWorker(db, root) {
             : (
                 await q(
                   pool,
-                  "SELECT * FROM vaultcast_stalker_folders WHERE feed_id=? AND kind=? AND generation=? AND status NOT IN ('complete','skipped') ORDER BY (status='failed'),next_run,folder_id='*',folder_id LIMIT 1",
+                  "SELECT * FROM vaultcast_stalker_folders WHERE feed_id=? AND kind=? AND generation=? AND status NOT IN ('complete','skipped') ORDER BY (status='failed'),(next_run>UNIX_TIMESTAMP()),(folder_id<>'' AND folder_id<>'*'),next_run,folder_id LIMIT 1",
                   key(job),
                 )
               )[0],
@@ -296,6 +296,9 @@ module.exports = function catalogueWorker(db, root) {
           : error.authentication
             ? 'Authentication rejected; check this connection.'
             : 'Folder/page could not be verified. Checkpoint retained; refresh this connection if provider contents changed.';
+        if (!folder && !error.retryAt && !error.authentication && !error.status && error.code &&
+            /^[A-Z0-9_]{1,48}$/.test(error.code))
+          message = 'Catalogue publication failed (' + error.code + '). Checkpoint retained; retrying.';
         if (error.status >= 400 && error.status <= 599 && !error.retryAt)
           message = 'Provider HTTP ' + error.status + '; checkpoint retained.';
         if (
