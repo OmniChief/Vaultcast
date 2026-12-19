@@ -260,7 +260,7 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
       pool,
       'SELECT catalogue_id,feed_id,config,payload FROM vaultcast_stalker_offers FORCE INDEX (offer_title) WHERE available=1 AND catalogue_id IN (' +
         ids.map(() => '?').join(',') +
-        ') ORDER BY feed_id,item_id',
+        ')',
       ids,
     );
     const active = new Map(feeds.map((feed) => [feed.id, { config: configHash(feed), name: feed.name }]));
@@ -345,22 +345,28 @@ async function vodVersions(pool, feeds, feed, id, expired) {
     "SELECT c.id,c.tmdb_id,c.imdb_id,c.title_key,c.year FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.feed_id=? AND o.kind='vod' AND o.item_id=? AND o.config=? LIMIT 1",
     [feed.id, match[1], configHash(feed)]);
   if (!seeds.length) return { ok: true, sources: [] };
-  const seed = seeds[0], conditions = ['c.id=?'], args = [seed.id];
-  if (seed.tmdb_id) { conditions.push('c.tmdb_id=?'); args.push(seed.tmdb_id); }
-  if (seed.imdb_id) { conditions.push('c.imdb_id=?'); args.push(seed.imdb_id); }
-  if (seed.year && seed.title_key) {
-    conditions.push('(c.title_key=? AND c.year=?)'); args.push(seed.title_key, seed.year);
+  const seed = seeds[0], candidates = new Map([[seed.id, seed]]);
+  const lookups = [];
+  if (seed.tmdb_id) lookups.push(['library_tmdb', 'tmdb_id=?', [seed.tmdb_id]]);
+  if (seed.imdb_id) lookups.push(['library_imdb', 'imdb_id=?', [seed.imdb_id]]);
+  if (seed.year && seed.title_key) lookups.push(['library_match', 'title_key=? AND year=?', [seed.title_key, seed.year]]);
+  for (const [index, condition, values] of lookups) {
+    const matches = await q(pool, 'SELECT id,tmdb_id,imdb_id FROM vaultcast_stalker_library FORCE INDEX (' +
+      index + ") WHERE kind='vod' AND " + condition + ' LIMIT 500', values);
+    for (const match of matches) candidates.set(match.id, match);
   }
+  const ids = [...candidates.keys()];
   const rows = await q(pool,
-    "SELECT o.feed_id,o.config,o.payload,c.tmdb_id,c.imdb_id FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.kind='vod' AND o.available=1 AND (" +
-      conditions.join(' OR ') + ') LIMIT 500', args);
+    'SELECT catalogue_id,feed_id,config,payload FROM vaultcast_stalker_offers FORCE INDEX (offer_title) ' +
+      'WHERE available=1 AND catalogue_id IN (' + ids.map(() => '?').join(',') + ') LIMIT 500', ids);
   const active = new Map(feeds.filter(f => !expired(f.id)).map(f => [f.id, f]));
   const sources = [];
   for (const row of rows) {
+    const candidate = candidates.get(row.catalogue_id);
     const f = active.get(row.feed_id);
     if (!f || configHash(f) !== row.config ||
-        (seed.tmdb_id && row.tmdb_id && String(seed.tmdb_id) !== String(row.tmdb_id)) ||
-        (seed.imdb_id && row.imdb_id && seed.imdb_id !== row.imdb_id)) continue;
+        (seed.tmdb_id && candidate.tmdb_id && String(seed.tmdb_id) !== String(candidate.tmdb_id)) ||
+        (seed.imdb_id && candidate.imdb_id && seed.imdb_id !== candidate.imdb_id)) continue;
     const source = parse(row.payload);
     if (source?.id && source.feed === f.id) sources.push({ ...source, connection: f.name });
   }
