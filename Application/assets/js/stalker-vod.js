@@ -1355,7 +1355,16 @@ window.VaultcastStalkerVod=function(host,options){
   function alive(token){return active&&mode==='catalogue'&&token===generation&&host.isConnected&&options.current();}
   function stop(){active=false;generation++;clearTimeout(timer);legacy.stop();}
   function snapshot(){if(mode==='provider')return providerMode==='favourites'?{kind:kind,favourites:true}:legacy.snapshot();return {catalogue:true,kind:kind,filters:Object.assign({},filters),offset:offset,scrollY:window.scrollY||0};}
-  function change(key,value){filters[key]=value;offset=0;load();}
+  function syncLetters(){
+    if(options.mountLetters)options.mountLetters(filters.letter,function(value){
+      filters.letter=value;filters.sort=value?'title':'trending';offset=0;syncLetters();renderFilters();load(0);
+    });
+  }
+  function change(key,value){
+    filters[key]=value;offset=0;
+    if(key==='letter'){filters.sort=value?'title':'trending';syncLetters();}
+    load();
+  }
   function select(label,key,values){return h('label',{className:'stalker-vod-filter'},[h('span',{text:label}),h('select',{'aria-label':label,onChange:function(e){change(key,e.target.value);}},values.map(function(v){return h('option',{value:v[0],text:v[1],selected:filters[key]===String(v[0])});}))]);}
   function renderFilters(){
     var focusedFilter=filterHost&&filterHost.contains(document.activeElement)&&document.activeElement.tagName==='SELECT'?document.activeElement.getAttribute('aria-label'):null;
@@ -1368,7 +1377,7 @@ window.VaultcastStalkerVod=function(host,options){
       select('Release year','year',[['','All years']].concat(years.map(function(y){return [String(y),String(y)];}))),
       select('Availability','availability',[['','All titles'],['available','Available from providers'],['unavailable','Unavailable from providers']]),
       select('Sort','sort',[['trending','Trending, then Popular'],['popular','TMDB Popular'],['title','Title A–Z'],['newest','Newest first'],['oldest','Oldest first']]),
-      h('button',{className:'btn ghost',type:'button',text:'Clear filters',onClick:function(){Object.keys(filters).forEach(function(k){filters[k]=k==='sort'?defaults.sort:'';});search.value='';offset=0;load();}})
+      h('button',{className:'btn ghost',type:'button',text:'Clear filters',onClick:function(){Object.keys(filters).forEach(function(k){filters[k]=k==='sort'?defaults.sort:'';});search.value='';offset=0;syncLetters();renderFilters();load();}})
     );
     // Applying a TV select refreshes the results and rebuilds these controls.
     // Restore focus to the same filter so D-pad users can continue adjusting it.
@@ -1422,7 +1431,7 @@ window.VaultcastStalkerVod=function(host,options){
       if(data.indexing&&items.length)status.textContent+=' · Import in progress';
       if(data.indexing&&!items.length&&!filtered&&!offset)timer=setTimeout(function(){if(alive(token))load(undefined,true);},15000);
       if(!items.length&&filtered)grid.appendChild(h('button',{className:'btn ghost',type:'button',text:'Clear search and filters',onClick:function(){
-        filters=Object.assign({},defaults);search.value='';offset=0;load();
+        filters=Object.assign({},defaults);search.value='';offset=0;syncLetters();renderFilters();load();
       }}));
       next.disabled=!more;previous.disabled=offset===0;
       if(typeof scroll==='number')requestAnimationFrame(function(){if(alive(token))window.scrollTo(0,scroll);});
@@ -1434,8 +1443,8 @@ window.VaultcastStalkerVod=function(host,options){
     previous=h('button',{type:'button',className:'btn ghost',text:'← Previous',onClick:function(){if(loading||offset===0)return;offset=Math.max(0,offset-48);load(0);}});
     next=h('button',{type:'button',className:'btn',text:'Next →',onClick:function(){if(loading||!more)return;offset+=48;load(0);}});
     var actions=[
-      h('button',{className:'btn ghost',type:'button',text:'Trending this week',onClick:function(){filters=Object.assign({},defaults);search.value='';offset=0;renderFilters();load(0);}}),
-      h('button',{className:'btn ghost',type:'button',text:'All titles',onClick:function(){filters=Object.assign({},defaults,{sort:'title'});search.value='';offset=0;renderFilters();load(0);}}),
+      h('button',{className:'btn ghost',type:'button',text:'Trending this week',onClick:function(){filters=Object.assign({},defaults);search.value='';offset=0;syncLetters();renderFilters();load(0);}}),
+      h('button',{className:'btn ghost',type:'button',text:'All titles',onClick:function(){filters=Object.assign({},defaults,{sort:'title'});search.value='';offset=0;syncLetters();renderFilters();load(0);}}),
       h('button',{className:'btn ghost',type:'button',text:'Favourites',onClick:function(){openProvider('favourites');}}),
       h('button',{className:'btn ghost',type:'button',text:'Provider folders',onClick:function(){openProvider('folders');}}),
       h('button',{className:'btn ghost',type:'button',text:'Refresh',onClick:function(){pageCache.clear();filterCache={};load(undefined,true);}})
@@ -1449,6 +1458,7 @@ window.VaultcastStalkerVod=function(host,options){
       h('div',{className:'row-actions'},actions),filterPanel,status,grid,h('div',{className:'row-actions'},[previous,next])
     ]);
     host.replaceChildren(catalogue);
+    syncLetters();
     renderFilters();
   }
   function backButton(){

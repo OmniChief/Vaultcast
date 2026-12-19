@@ -166,6 +166,8 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
   if (/^[A-Z]$/.test(opts.letter ?? '')) {
     where.push('c.title LIKE ?');
     args.push(opts.letter + '%');
+  } else if (opts.letter === '#') {
+    where.push("c.title NOT REGEXP '^[A-Za-z]'");
   }
   if (/^(19|20)\d{2}$/.test(opts.year ?? '')) {
     where.push('c.year=?');

@@ -4950,7 +4950,7 @@ try {
       sectionLetter:state.sectionLetter, collectionsLetter:state.collectionsLetter, hubTab:state.hubTab, cinemaId:state.cinemaId, requestsTab:state.requestsTab });
   }
   function viewingPath(path){
-    var watch = /^(?:library|movies|tvshows)(?:\/|$)|^live\/(?:stalker(?:-vod)?|xtream)(?:\/|$)|^settings\/live-xtream\/?$/.test(path.split('?')[0]);
+    var watch = /^(?:library|movies|tvshows)(?:\/|$)|^live\/(?:stalker(?:-vod|-series)?|xtream)(?:\/|$)|^settings\/live-xtream\/?$/.test(path.split('?')[0]);
     var signingIn = /^(?:login|welcome)$/.test(path) && location.pathname.indexOf(BASE+'netplay/watch/') === 0;
     return watch || signingIn ? 'netplay/watch/' + path : path;
   }
@@ -4988,7 +4988,7 @@ try {
     }
     if (r.view === 'misc') { state.view = 'misc'; state.miscTab = r.miscTab || 'board'; state.miscSub = r.miscSub || ''; return Promise.resolve(); }
     if (r.view === 'ai') { state.view = 'ai'; state.aiTab = r.aiTab || 'images'; return Promise.resolve(); }
-    if (r.view === 'live') { state.view = 'live'; state.liveTab=r.liveCh?((String(r.liveCh).indexOf('stalker:')===0||String(r.liveCh).indexOf('stalker-vod:')===0)?'stalker':String(r.liveCh).indexOf('radio:')===0?'radio':String(r.liveCh).indexOf('iptv:')===0?'iptv':'relay'):(r.liveTab||'now'); state.liveChannel=r.liveCh||null; state._openLiveCh=null; return Promise.resolve(); }
+    if (r.view === 'live') { state.view = 'live'; state.liveTab=r.liveCh?((/^stalker(?:-vod|-series)?:/.test(String(r.liveCh)))?'stalker':String(r.liveCh).indexOf('radio:')===0?'radio':String(r.liveCh).indexOf('iptv:')===0?'iptv':'relay'):(r.liveTab||'now'); state.liveChannel=r.liveCh||null; state._openLiveCh=null; return Promise.resolve(); }
     if (r.view === 'play' || r.view === 'game') {
       state.view = 'play'; state.playTab = r.playTab || 'games'; state.playSub = r.playSub || '';
       var rs = romsSection();
@@ -6266,7 +6266,7 @@ try {
       results.appendChild(h('p',{className:'muted',text:'Choose Search stations to explore the directory. No station audio is loaded until you press Listen live.'}));
     });
   }
-  function openLiveChannel(id){state.liveChannel=id;state.liveTab=(String(id).indexOf('stalker:')===0||String(id).indexOf('stalker-vod:')===0)?'stalker':String(id).indexOf('radio:')===0?'radio':String(id).indexOf('iptv:')===0?'iptv':'relay';state.view='live';pushNav();render();try{window.scrollTo(0,0);}catch(e){}}
+  function openLiveChannel(id){state.liveChannel=id;state.liveTab=(/^stalker(?:-vod|-series)?:/.test(String(id)))?'stalker':String(id).indexOf('radio:')===0?'radio':String(id).indexOf('iptv:')===0?'iptv':'relay';state.view='live';pushNav();render();try{window.scrollTo(0,0);}catch(e){}}
   function viewLiveChannel(id){
     var wrap=h('div',{id:'live-channel-page',className:'live-channel-page'}),player=h('div',{id:'live-channel-player',className:'detail-player live-channel-player'}),info=h('section',{id:'live-channel-information',className:'live-channel-information'});
     wrap.appendChild(h('div',{className:'row-actions live-channel-back'},[h('button',{className:'btn',text:'← Back to Live',onClick:function(){goLiveTab(String(id).indexOf('radio:')===0?'radio':'now');}})]));wrap.appendChild(player);wrap.appendChild(info);
@@ -6809,6 +6809,8 @@ try {
     }
     wrap.appendChild(h('div',{className:'row-actions live-channel-back'},[h('button',{className:'btn',text:'← Back to catalogue',onClick:function(){
       attempt++;closePlayer();
+      if(state._stalkerSeriesReturn&&state._stalkerSeriesReturn.video===id){var seriesReturn=state._stalkerSeriesReturn.series;state._stalkerSeriesReturn=null;openLiveChannel(seriesReturn);return;}
+      if(hint&&hint.feed===feed&&hint.item.id===itemId&&hint.searchQuery){runGlobalSearch(hint.searchQuery);return;}
       var back=state._libraryStalkerReturn;state._libraryStalkerReturn=null;
       if(back){state._librarySource={id:back.id,mode:'stream'};navigate('section',back.id);}
       else goLiveTab('stalker');
@@ -6821,8 +6823,63 @@ try {
     // This moves the same media element, preserving the provider session and position.
     var displayed=shell(wrap);
     var resumed=restoreMiniVideo('stalker-vod:'+id,host);if(resumed)status.textContent='';
-    else setTimeout(function(){if(current()&&watchButton)watchButton.click();},0);
+    else if(!(hint&&hint.feed===feed&&hint.item.id===itemId&&hint.detailsOnly))setTimeout(function(){if(current()&&watchButton)watchButton.click();},0);
     return displayed;
+  }
+  function viewStalkerSeries(id){
+    var parts=id.split(':'),feed=parts[1],seriesId=parts.slice(2).join(':');
+    var hint=state._stalkerSeriesHint,item=hint&&hint.feed===feed&&hint.id===seriesId?hint.item:{name:'Provider series'};
+    var wrap=h('div',{className:'live-channel-page stalker-vod-detail'}),hero=h('section',{className:'stalker-vod-hero'}),episodes=h('section',{className:'row'}),generation=0;
+    function current(){return wrap.isConnected&&state.liveChannel===id;}
+    function paintHero(){
+      hero.replaceChildren(
+        h('div',{className:'stalker-vod-detail-poster'},[item.poster?h('img',{src:item.poster,alt:'',onError:function(e){e.target.remove();}}):h('span',{text:(item.name||'S').slice(0,1)})]),
+        h('div',{className:'stalker-vod-detail-copy'},[h('span',{className:'eyebrow',text:'Streaming series'}),h('h1',{text:item.name||'Series'}),
+          item.year?h('p',{className:'muted',text:String(item.year)}):null,item.description?h('p',{text:item.description}):null])
+      );
+    }
+    function load(parent,page,trail){
+      var token=++generation;
+      episodes.replaceChildren(h('h2',{text:trail.length?'Episodes':'Seasons & episodes'}),pendingContent());
+      liveApi('stalker_browse',new URLSearchParams({feed:feed,kind:'series',parent:parent,page:String(page)}).toString()).then(function(result){
+        if(!current()||token!==generation)return;
+        if(!result.ok)throw new Error(result.error||'Could not load episodes.');
+        episodes.replaceChildren(h('h2',{text:trail.length?'Episodes':'Seasons & episodes'}));
+        if(trail.length)episodes.appendChild(h('button',{className:'btn ghost',text:'← Previous level',onClick:function(){
+          var prev=trail[trail.length-1];load(prev.parent,prev.page,trail.slice(0,-1));
+        }}));
+        var list=h('div',{className:'stack'});
+        (result.items||[]).forEach(function(ep){
+          list.appendChild(h('button',{className:'btn ghost',text:ep.name||'Episode',onClick:function(){
+            if(!ep.playable){load(ep.id,1,trail.concat([{parent:parent,page:page}]));return;}
+            state._stalkerSeriesReturn={series:id,video:'stalker-vod:'+feed+':'+ep.id};
+            state._stalkerVodHint={feed:feed,item:ep,detailsOnly:true};
+            openLiveChannel('stalker-vod:'+feed+':'+ep.id);
+          }}));
+        });
+        episodes.appendChild(list);
+        if(!(result.items||[]).length)episodes.appendChild(h('p',{className:'muted',text:'No episodes available.'}));
+        if(page>1)episodes.appendChild(h('button',{className:'btn ghost',text:'Previous page',onClick:function(){load(parent,page-1,trail);}}));
+        if(result.hasMore)episodes.appendChild(h('button',{className:'btn ghost',text:'Next page',onClick:function(){load(parent,page+1,trail);}}));
+      }).catch(function(error){if(current()&&token===generation)episodes.replaceChildren(h('p',{className:'bad',text:error.message}));});
+    }
+    wrap.appendChild(h('div',{className:'row-actions live-channel-back'},[h('button',{className:'btn',text:'← Back',onClick:function(){
+      if(hint&&hint.feed===feed&&hint.id===seriesId&&hint.libraryId){
+        state._libraryStalkerReturn=null;state._librarySource={id:hint.libraryId,mode:'stream'};navigate('section',hint.libraryId);
+      }
+      else if(hint&&hint.feed===feed&&hint.id===seriesId&&hint.query)runGlobalSearch(hint.query);
+      else goLiveTab('stalker');
+    }})]));
+    wrap.appendChild(hero);wrap.appendChild(episodes);paintHero();
+    setTimeout(function(){
+      if(!current())return;
+      load(seriesId,1,[]);
+      var detailId=seriesId.indexOf('series:')===0?seriesId:'series:'+seriesId;
+      liveApi('stalker_vod_detail',new URLSearchParams({feed:feed,id:detailId}).toString()).then(function(result){
+        if(current()&&result.ok&&result.item){item=Object.assign({},item,result.item);paintHero();}
+      }).catch(function(){});
+    },0);
+    return shell(wrap);
   }
   function viewStalkerChannel(id){
     var parts=id.split(':'),feed=parts[1],channelId=parts.slice(2).join(':'),context=null,attempt=0;
@@ -7613,6 +7670,7 @@ try {
     }).catch(function(error){if(host.isConnected)host.replaceChildren(h('p',{className:'bad',text:error.message}));});
   }
   function viewLive(){
+    if(state.liveChannel&&String(state.liveChannel).indexOf('stalker-series:')===0)return viewStalkerSeries(state.liveChannel);
     if(state.liveChannel&&String(state.liveChannel).indexOf('stalker-vod:')===0)return viewStalkerVod(state.liveChannel);
     if(state.liveChannel&&String(state.liveChannel).indexOf('stalker:')===0)return viewStalkerChannel(state.liveChannel);
     if(state.liveTab==='xtream'){stopLiveTimers();var xtreamRoot=h('div',{className:'live-view'});setTimeout(function(){if(xtreamRoot.isConnected)paintXtreamPage(xtreamRoot);},0);return shell(xtreamRoot);}
@@ -9678,16 +9736,21 @@ try {
     function open(source,item){
       if(!current())return;
       state._libraryStalkerReturn={id:id};
-      if(item.playable){playStalkerItem(source,item,null);return;}
-      showSeries(source,item);
+      if(item.playable){
+        state._stalkerVodHint={feed:source,item:item,detailsOnly:true};
+        openLiveChannel('stalker-vod:'+source+':'+item.id);return;
+      }
+      state._stalkerSeriesHint={feed:source,id:item.id,item:item,libraryId:id};
+      openLiveChannel('stalker-series:'+source+':'+item.id);
     }
     function showSeries(source,item){
-      if(browser)browser.stop();
+        if(browser)browser.stop();
+        unmountAzRail();
       state._libraryStreamSeries={id:id,source:source,item:item};
       var page=1,history=[],generation=0;
       function back(){
         state._libraryStreamSeries=null;
-        if(browser)browser.show(kind,{filters:{sort:'title'}});
+        if(browser)browser.show(kind);
       }
       function load(parent){
         var token=++generation;
@@ -9726,9 +9789,22 @@ try {
     function start(){
       if(!current())return;
       browser=window.VaultcastStalkerVod(host,{h:h,api:liveApi,owner:owner,connections:[],excludeLocal:true,libraryMode:true,
+        mountLetters:function(active,pick){
+          var rail=document.getElementById('az-rail');
+          if(!rail||rail.dataset.streaming!=='true'){
+            mountAzRail(host,id,null,{active:active,onPick:pick,ariaLabel:'Streaming alphabet index'});
+            rail=document.getElementById('az-rail');
+            if(rail)rail.dataset.streaming='true';
+          }
+          if(rail)rail.querySelectorAll('.az-btn').forEach(function(button){
+            var letter=button.classList.contains('az-all')?'':button.textContent;
+            button.classList.toggle('active',letter===active);
+          });
+          var toggle=document.getElementById('az-toggle');if(toggle)toggle.textContent=active||'A–Z';
+        },
         current:current,open:open});
       if(saved&&saved.id===id&&kind==='series')showSeries(saved.source,saved.item);
-      else browser.show(kind,{filters:{sort:'title'}});
+      else browser.show(kind);
     }
     if(window.VaultcastStalkerVod)setTimeout(start,0);
     else {
@@ -10327,25 +10403,11 @@ try {
     function open(){
       if(!source)return;
       if(kind==='vod'){
-        state._stalkerVodHint={feed:source.feed,item:Object.assign({},item,source,{sources:item.sources})};
+        state._stalkerVodHint={feed:source.feed,item:Object.assign({},item,source,{sources:item.sources}),detailsOnly:true,searchQuery:state.searchQuery};
         openLiveChannel('stalker-vod:'+source.feed+':'+source.id);return;
       }
-      function episodes(parent,page){
-        host.replaceChildren(h('button',{className:'btn ghost',text:'← Search results',onClick:function(){render();}}),
-          h('h2',{text:item.name}),pendingContent());
-        liveApi('stalker_browse',new URLSearchParams({feed:source.feed,kind:'series',parent:parent,page:String(page)}).toString()).then(function(result){
-          if(!host.isConnected)return;
-          if(!result.ok)throw new Error(result.error||'Could not load episodes.');
-          host.lastChild.remove();
-          (result.items||[]).forEach(function(ep){
-            host.appendChild(h('button',{className:'btn ghost',text:ep.name||'Episode',onClick:function(){
-              if(ep.playable)playStalkerItem(source.feed,ep,null);else episodes(ep.id,1);
-            }}));
-          });
-          if(result.hasMore)host.appendChild(h('button',{className:'btn',text:'Next page',onClick:function(){episodes(parent,page+1);}}));
-        }).catch(function(error){if(host.isConnected)host.appendChild(h('p',{className:'bad',text:error.message}));});
-      }
-      episodes(source.id,1);
+      state._stalkerSeriesHint={feed:source.feed,id:source.id,item:Object.assign({},item,source),query:state.searchQuery};
+      openLiveChannel('stalker-series:'+source.feed+':'+source.id);
     }
     return h('button',{className:'stalker-vod-card stalker-vod-card-button',type:'button',disabled:!source,onClick:open},[
       h('span',{className:'stalker-vod-poster-frame'},[h('span',{className:'stalker-vod-cover'},[
