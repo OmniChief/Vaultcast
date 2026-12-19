@@ -3488,8 +3488,6 @@ html.tv-remote-device .player-overlay.stalker-library-player.bar-idle .player-ba
 .library-source-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 var(--gutter) 14px; }
 .library-streams { margin-inline: var(--gutter); min-width: 0; }
 .library-stream-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.library-stream-toolbar .stalker-searchbar { margin: 0; }
-.library-stream-toolbar .stalker-searchbar input { width: min(240px, 55vw); min-height: 40px; }
 .library-stream-toolbar .stalker-filter-panel { position: relative; }
 .library-stream-toolbar .stalker-filter-panel[open] .stalker-vod-filters {
   position: absolute; top: 100%; left: 0; z-index: 45; width: min(480px, 80vw);

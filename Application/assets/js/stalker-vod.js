@@ -1503,7 +1503,7 @@ window.VaultcastStalkerVod=function(host,options){
     if(options.manage)actions.push(h('button',{className:'btn ghost',type:'button',text:'Catalogue settings',onClick:options.manage}));
     var form=h('form',{className:'row-actions stalker-searchbar',onSubmit:function(e){e.preventDefault();clearTimeout(timer);offset=0;load();}},
       options.libraryMode?[search]:[search,h('button',{className:'btn primary',type:'submit',text:'Search'})]);
-    var toolbar=options.libraryMode?h('div',{className:'library-stream-toolbar'},[form,filterPanel]):null;
+    var toolbar=options.libraryMode?h('div',{className:'library-stream-toolbar'},[filterPanel]):null;
     var catalogue=h('div',{className:'stack'},[
       options.libraryMode?null:h('div',{className:'row-head'},[h('h2',{text:kind==='series'?'Series catalogue':'Movie catalogue'})]),
       options.libraryMode?null:form,
