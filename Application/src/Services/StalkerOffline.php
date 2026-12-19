@@ -42,6 +42,70 @@ final class StalkerOffline {
         $id=(string)($tor['stalker_offline']??'');self::job($id);$path=self::root().'/'.$id.'/video.mkv';
         return is_file($path)?[['path'=>$path,'rel'=>'video.mkv','name'=>$tor['name'].'.mkv','ext'=>'mkv','size'=>filesize($path)]]:[];
     }
+    /** Import an explicitly requested library copy using its stored catalogue match. */
+    public static function autoImport(string $id): array {
+        $job=self::job($id);
+        if(empty($job['auto_import'])||($job['destination']??'')!=='library'||($job['status']??'')!=='ready')
+            return ['ok'=>true,'skipped'=>true];
+        $dir=self::root().'/'.$id;
+        $lock=fopen($dir.'/import.lock','c');
+        if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if($lock)fclose($lock);return ['ok'=>true,'skipped'=>true];}
+        try {
+            $job=self::job($id);
+            if(($job['status']??'')!=='ready'||empty($job['auto_import']))return ['ok'=>true,'skipped'=>true];
+            $file=$dir.'/video.mkv';
+            if(!is_file($file)||is_link($file))throw new RuntimeException('The completed video file is missing.');
+            $private=is_array($job['item']??null)?$job['item']:[];
+            $item=is_array($private['metadata']??null)?$private['metadata']:$private;
+            $meta=!empty($job['catalogue'])&&is_array($job['catalogue'])?$job['catalogue']:$item;
+            $tmdb=(string)($meta['tmdb_id']??'');
+            $isEpisode=!empty($item['showName'])||!empty($item['seriesName']);
+            // Resolve metadata by the handed-over ID, without another title search.
+            if(preg_match('/^[1-9][0-9]*$/D',$tmdb)){
+                try{
+                    $details=PublicMetadata::tmdbDetails($isEpisode?'tv':'movie',$tmdb);
+                    if(!empty($details['found'])){
+                        $meta['name']=$details['title'];$meta['year']=$details['year']??null;
+                        $meta['poster']=$details['poster']??'';$meta['description']=$details['overview']??'';
+                    }
+                }catch(Throwable $ignored){}
+            }
+            $show=trim((string)($item['showName']??$item['seriesName']??''));
+            $episode=$show!=='';
+            $title=trim((string)($episode?($meta['name']??$show):($meta['name']??$job['name']??'')));
+            if($title==='')throw new RuntimeException('The provider title is missing.');
+            if($episode&&(!is_numeric($item['season']??null)||!is_numeric($item['episode']??null)||
+                (int)$item['season']<0||(int)$item['episode']<1))
+                throw new RuntimeException('The episode number or season is missing.');
+            $sections=Ingest::sectionsByKind()[$episode?'tv':'movie'];
+            $section=$sections[0]['id']??'';
+            if($section==='')throw new RuntimeException('No enabled '.($episode?'TV':'movie').' library is configured.');
+            $body=['path'=>$file,'section_id'=>$section,'title'=>$title,'year'=>$meta['year']??null];
+            if($episode){$body['show']=$title;$body['season']=(int)$item['season'];$body['episode']=(int)$item['episode'];
+                $body['episode_title']=(string)($item['episodeTitle']??$item['episode_title']??'');}
+            $result=Library::apply($body);
+            if(empty($result['ok']))throw new RuntimeException((string)($result['error']??'Library import failed.'));
+            $job['status']='imported';$job['stage']='Added to local library';$job['library_item_id']=$result['item_id']??null;
+            unset($job['autoImportError']);self::save($job);
+            // Pin the exact catalogue match so subsequent metadata lookups retain it.
+            if(preg_match('/^[1-9][0-9]*$/D',$tmdb)){
+                $match=['source'=>'tmdb','id'=>$tmdb,'title'=>$title,'image'=>(string)($meta['poster']??''),
+                    'summary'=>(string)($meta['description']??'')];
+                try {
+                    if(!$episode&&!empty($result['item_id']))Matching::rematchMovie((string)$result['item_id'],
+                        ['title'=>$title,'year'=>$meta['year']??null,'match'=>$match,'image'=>$match['image']]);
+                    elseif($episode){
+                        $key=Catalogue::showKey($section,Catalogue::fixText($title));
+                        $pin=Matching::chosenShowMeta($match);if($pin)MetadataPins::put('show_meta',$key,$pin);
+                    }
+                }catch(Throwable $e){error_log('Stalker metadata pin: '.$e->getMessage());}
+            }
+            return ['ok'=>true,'item_id'=>$result['item_id']??null];
+        }catch(Throwable $e){
+            $job['autoImportError']=$e->getMessage();$job['stage']='Library import needs attention';self::save($job);
+            return ['ok'=>false,'error'=>$e->getMessage()];
+        }finally{flock($lock,LOCK_UN);fclose($lock);}
+    }
     public static function imported(array $tor): array {
         $j=self::job($tor['stalker_offline']);$j['status']='imported';self::save($j);
         $dir=self::root().'/'.$j['id'];

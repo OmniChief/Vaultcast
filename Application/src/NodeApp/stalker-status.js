@@ -329,6 +329,7 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
         if (['stalker_download', 'stalker_retry'].includes(action)) {
           if (!enabled(settings.features?.downloads)) return response.status(403).json({ ok: false, error: 'Enable downloads in Settings before saving provider videos.' });
           const body = request.body ?? {};
+          if (body.auto_import === true && !capabilities.ingest_import) return denied('ingest_import');
           if (action === 'stalker_retry' && !validId(body.id)) return response.status(422).json({ ok: false, error: 'Invalid offline download.' });
           let feed;
           if (action === 'stalker_download') {

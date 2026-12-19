@@ -68,7 +68,7 @@ async function progress(directory, row, time) {
 }
 
 function publicJob(job, time) {
-  const fields = ['id','name','status','bytes','error','created','updated','destination','stage','connection','delete_requested'];
+  const fields = ['id','name','status','bytes','error','created','updated','destination','stage','connection','delete_requested','autoImportError'];
   const safe = Object.fromEntries(fields.filter(field => Object.hasOwn(job, field)).map(field => [field, job[field]]));
   const item = job.item ?? {};
   const rawSeason = item.season;
@@ -275,7 +275,16 @@ async function enqueueOffline(pool, root, feed, body, viewer) {
   if (item.showName && item.season != null && item.episode != null && Number.isFinite(Number(item.season)) && Number.isFinite(Number(item.episode))) {
     name = clean(item.showName + ' S' + String(Math.trunc(Number(item.season))).padStart(2, '0') + 'E' + String(Math.trunc(Number(item.episode))).padStart(2, '0'), 250);
   }
-  const replacement = { item, name, connection: feed.name, destination: body.destination === 'browser' ? 'browser' : 'library' };
+  const replacement = { item, name, connection: feed.name, destination: body.destination === 'browser' ? 'browser' : 'library',
+    auto_import: body.destination === 'library' && body.auto_import === true };
+  const vod = /^vod:([^:]+)$/.exec(body.id);
+  const series = /^series:([^:]+):/.exec(body.id);
+  if (replacement.auto_import && (vod || series)) {
+    const [matches] = await pool.execute(
+      "SELECT c.payload,c.tmdb_id,c.release_date FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.feed_id=? AND o.kind=? AND o.item_id=? LIMIT 1",
+      [feed.id, vod ? 'vod' : 'series', (vod || series)[1]]);
+    if (matches.length) replacement.catalogue = { ...parse(matches[0].payload), tmdb_id: matches[0].tmdb_id };
+  }
   if (typeof body.playback_ticket === 'string' && /^[a-f0-9]{32}$/.test(body.playback_ticket)) {
     const ticket = await cached(root, 'stalker_play_ticket_' + sha(body.playback_ticket));
     if (ticket?.viewer === String(viewer) && ticket.feed === feed.id && ticket.id === body.id && ticket.kind !== 'live') {
@@ -297,6 +306,10 @@ async function enqueueOffline(pool, root, feed, body, viewer) {
         if (replacement.destination === 'library' && existing.destination !== 'library') {
           await pool.execute("UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.destination','library'),revision=revision+1 WHERE name=?",
             ['stalker-offline:' + existing.id]);
+        }
+        if (replacement.auto_import) {
+          await pool.execute("UPDATE vaultcast_documents SET payload=JSON_REMOVE(JSON_SET(payload,'$.destination','library','$.auto_import',true,'$.catalogue',JSON_EXTRACT(?, '$')),'$.autoImportError'),revision=revision+1 WHERE name=?",
+            [JSON.stringify(replacement.catalogue || existing.catalogue || {}), 'stalker-offline:' + existing.id]);
         }
         return { ok: true, id: existing.id, status: existing.status };
       }

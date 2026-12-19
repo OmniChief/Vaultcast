@@ -331,7 +331,7 @@ async function run(db, root, directory, job) {
 
 function start(db, root) {
   if (instances.has(db)) return instances.get(db);
-  let ticking = false;
+  let ticking = false, importing = null;
   const version = readFile(join(root, 'VERSION'), 'utf8').then(value => value.trim()).catch(() => null);
   async function tick() {
     if (ticking || !locksAvailable() || !db.ready()) return;
@@ -341,6 +341,28 @@ function start(db, root) {
       if ((await readFile(join(root, 'VERSION'), 'utf8')).trim() !== await version) return;
       const maintenance = await readFile(join(root, 'data/runtime/maintenance.json'), 'utf8').then(JSON.parse).catch(() => null);
       if (Number(maintenance?.since) > now() - 900) return;
+      // Start the existing PHP library importer after the download is ready.
+      // The importer owns its per-job lock and persists its result.
+      if (!importing) {
+        const readyRows = await db.run(async pool => (await pool.execute(
+          "SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'"))[0]);
+        const job = readyRows.map(row => parse(row.payload)).find(j =>
+          validId(j?.id) && j.auto_import && j.destination === 'library' && !j.autoImportError);
+        if (job) {
+          const settings = await db.run(pool => documents(pool, ['settings']));
+          const php = settings.settings?.tools?.php_cli || 'php';
+          importing = job.id;
+          const child = spawn(php, [join(root, 'src', 'Console.php'), 'stalker-auto-import', job.id],
+            { stdio: 'ignore', windowsHide: true });
+          const failed = async () => {
+            await db.run(pool => pool.execute(
+              "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready' AND JSON_EXTRACT(payload,'$.autoImportError') IS NULL",
+              ['Could not start the library importer. Check the PHP CLI setting.', 'stalker-offline:' + job.id])).catch(() => {});
+          };
+          child.on('error', () => { void failed(); importing = null; });
+          child.on('exit', code => { if (code) void failed(); importing = null; });
+        }
+      }
       directory = await ownedDirectory(join(await realpath(join(root, 'data')), 'stalker-offline'));
       // The same bandwidth lock is used by legacy workers during an upgrade.
       bandwidth = await jobLock(join(directory, 'download.lock'));

@@ -6407,20 +6407,21 @@ try {
         var job=(result.items||[]).find(function(row){return row.id===id;});
         if(!job)throw new Error('Download not found. Open Downloads to check the queue.');
         if(job.status==='failed'||job.status==='cancelled')throw new Error(job.error||'Download stopped. Open Downloads to retry.');
-        if(job.status==='ready'||job.status==='imported'){
+        if(job.status==='imported'||(job.status==='ready'&&destination==='browser')){
           button.disabled=false;status.replaceChildren();
           if(destination==='browser'){
             var link=h('a',{className:'btn',href:stalkerOfflineFileUrl(id),download:'',text:'Save video to device'});
             status.append('Your video is ready. ',link);link.click();
-          }else status.append('Download complete. ',h('button',{className:'btn',text:'Open ingest inbox',onClick:function(){openSettings('ingest');}}));
+          }else status.textContent='Added to the local library.';
           return;
         }
+        if(job.status==='ready'&&job.autoImportError){button.disabled=false;status.textContent=job.autoImportError+' Open Downloads to review.';return;}
         var details=[job.stage|| (job.status==='queued'?'Queued for download':'Downloading video'),job.percent!=null?job.percent+'% downloaded':'',stalkerOfflineTransferDetails(job),job.showName&&job.showName!==item.name?job.showName:'',job.seasonName||'',job.episode?('Episode '+job.episode):'',job.episodeTitle&&job.episodeTitle!==item.name?job.episodeTitle:''].filter(Boolean);
         status.textContent=details.join(' · ')+'. You can leave this page; progress is saved in Downloads.';
         setTimeout(function(){poll(id);},5000);
       }).catch(function(error){if(current()){button.disabled=false;status.textContent=error.message;}});
     }
-    stalkerPost('stalker_download',{feed:feed,id:item.id,name:item.name,destination:destination,playback_ticket:playbackTicket||''}).then(function(result){poll(result.id);}).catch(function(error){if(current()){button.disabled=false;status.textContent=error.message;}});
+    stalkerPost('stalker_download',{feed:feed,id:item.id,name:item.name,destination:destination,playback_ticket:playbackTicket||'',auto_import:destination==='library'}).then(function(result){poll(result.id);}).catch(function(error){if(current()){button.disabled=false;status.textContent=error.message;}});
   }
   function stalkerDownloadToBrowser(feed,item,status,button){
     button.disabled=true;status.textContent='Preparing the browser download…';
@@ -6844,7 +6845,7 @@ try {
       }
       var canSave=can('downloads_request')&&can('ingest_view')&&userAreaAllowed('library');
       var download=canSave?h('button',{className:'btn',text:'Download',onClick:function(e){stalkerDownloadToBrowser(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget);}}):null;
-      var addLibrary=canSave?h('button',{className:'btn',text:'Add to library',onClick:function(e){stalkerSaveVideo(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget,'library',playbackTicket);}}):null;
+      var addLibrary=canSave&&can('ingest_import')?h('button',{className:'btn',text:'Add to library',onClick:function(e){stalkerSaveVideo(feed,Object.assign({},item,{id:itemId}),status,e.currentTarget,'library',playbackTicket);}}):null;
       watchButton=h('button',{className:'btn primary',text:state.view==='library-content'?'Play':'Play again',onClick:watch});
       var favourite=stalkerVodFavouriteButton(item,item.showName?'series':'vod',feed),tmdbCard=null,tmdbPoster=tmdbInfo&&tmdbInfo.poster||item.poster;
       if(tmdbInfo&&tmdbInfo.found){var facts=[tmdbInfo.year,tmdbInfo.genres&&tmdbInfo.genres.join(', '),tmdbInfo.runtime?tmdbInfo.runtime+' min':'',tmdbInfo.rating?'★ '+Number(tmdbInfo.rating).toFixed(1):'',tmdbInfo.director&&tmdbInfo.director.length?'Directed by '+tmdbInfo.director.join(', '):'',tmdbInfo.cast&&tmdbInfo.cast.length?'Cast: '+tmdbInfo.cast.join(', '):''].filter(Boolean).join(' · ');tmdbCard=h('section',{className:'stalker-tmdb-metadata'},[h('h2',{text:tmdbInfo.title||'TMDB details'}),facts?h('p',{className:'muted',text:facts}):null,tmdbInfo.overview?h('p',{text:tmdbInfo.overview}):null,h('a',{href:tmdbInfo.url,target:'_blank',rel:'noopener',text:'View on TMDB'})]);}
