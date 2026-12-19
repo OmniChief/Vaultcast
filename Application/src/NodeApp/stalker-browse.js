@@ -41,6 +41,32 @@ async function localMatches(pool, items, kind, title) {
   return new Set(rows.map((row) => row.id));
 }
 
+// Resolve a local item to one unambiguous published Stalker title. Provider
+// credentials and playback commands never leave the server.
+async function localSources(pool, feeds, itemId, expired) {
+  if (!/^[a-f0-9]{8,64}$/.test(itemId)) return { ok: true, item: null };
+  const matches = await q(pool,
+    "SELECT c.id,c.payload,c.tmdb_id,c.imdb_id FROM vaultcast_stalker_local l " +
+    "JOIN vaultcast_items i ON i.id=l.item_id JOIN vaultcast_stalker_library c ON c.kind=l.kind " +
+    "AND ((l.tmdb_id<>'' AND c.tmdb_id=l.tmdb_id) OR (l.imdb_id<>'' AND c.imdb_id=l.imdb_id) " +
+    "OR (l.year IS NOT NULL AND c.year=l.year AND c.title_key=l.title_key)) " +
+    "AND (l.tmdb_id='' OR c.tmdb_id='' OR c.tmdb_id=l.tmdb_id) " +
+    "AND (l.imdb_id='' OR c.imdb_id='' OR c.imdb_id=l.imdb_id) " +
+    "WHERE l.item_id=? AND c.available=1 LIMIT 20", [itemId]);
+  if (matches.length !== 1) return { ok: true, item: null };
+  const rows = await q(pool,
+    'SELECT feed_id,config,payload FROM vaultcast_stalker_offers WHERE catalogue_id=? AND available=1 ORDER BY feed_id,item_id',
+    [matches[0].id]);
+  const active = new Map(feeds.filter(f => enabled(f.enabled) && !expired(f.id)).map(f => [f.id, f]));
+  const sources = [];
+  for (const row of rows) {
+    const feed = active.get(row.feed_id), source = parse(row.payload);
+    if (feed && configHash(feed) === row.config && source?.id && source.feed === feed.id)
+      sources.push({ ...source, connection: feed.name });
+  }
+  return { ok: true, item: sources.length ? { ...parse(matches[0].payload), sources } : null };
+}
+
 // Cache the public TMDB ranking and the matching catalogue IDs for all viewers.
 const rankingRequests = new Map();
 async function rankedCatalogue(pool, kind, ranking, refresh = true) {
@@ -476,4 +502,4 @@ async function categoryExport(root, feed, kind) {
   }
   return { ok: true, kind, selectedFeed: feed.id, categories, count: categories.length };
 }
-module.exports = { indexed, direct, categoryExport, detail, trendingCatalogue, popularCatalogue, prepareCatalogue, vodVersions };
+module.exports = { localSources, indexed, direct, categoryExport, detail, trendingCatalogue, popularCatalogue, prepareCatalogue, vodVersions };

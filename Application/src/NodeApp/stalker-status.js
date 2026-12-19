@@ -8,7 +8,7 @@ const { authorized, parentalStatus } = require('./profile-policy');
 const { documents, enabled, now, parse, publicUser } = require('./account-data');
 
 const { configHash } = require('./stalker-provider');
-const { indexed, direct, categoryExport, detail, vodVersions } = require('./stalker-browse');
+const { localSources, indexed, direct, categoryExport, detail, vodVersions } = require('./stalker-browse');
 const { episodeBrowse } = require('./stalker-episodes');
 const { bound, take } = require('./stalker-store');
 const { guidePage } = require('./stalker-guide');
@@ -23,7 +23,7 @@ const { provider } = require('./stalker-store');
 const diagnosticActions = ['stalker_epg_fields','stalker_live_fields','stalker_vod_fields','stalker_vod_probe'];
 const playbackActions = ['stalker_play','stalker_stream','stalker_check_media'];
 
-const browseActions = ['stalker_vod_versions','stalker_live_matches','stalker_vod_catalogue','stalker_vod_detail','stalker_browse','stalker_countries','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel'];
+const browseActions = ['stalker_local_sources','stalker_vod_versions','stalker_live_matches','stalker_vod_catalogue','stalker_vod_detail','stalker_browse','stalker_countries','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel'];
 const kinds = ['live', 'vod', 'series'];
 const { savedFeeds } = require('./stalker-feeds');
 const complete = status => ['complete', 'skipped'].includes(status);
@@ -44,6 +44,10 @@ async function viewerCatalogue(
   const opts = request.query;
   const active = feeds.filter((feed) => enabled(feed.enabled));
   const fail = (status, error) => response.status(status).json({ ok: false, error });
+  if (action === 'stalker_local_sources') {
+    if (!libraryAllowed) return fail(403, 'Library access is required.');
+    return response.json(await localSources(pool, active, String(opts.id ?? ''), expired));
+  }
   if (action === 'stalker_vod_catalogue' && enabled(opts.indexed)) {
     return response.json(
       await indexed(

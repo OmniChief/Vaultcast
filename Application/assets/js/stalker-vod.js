@@ -1415,7 +1415,7 @@ window.VaultcastStalkerVod=function(host,options){
     });
     request.then(function(data){
       if(!alive(token))return;if(!data||!data.ok)throw Error(data&&data.error||'Could not load the catalogue.');
-      items=data.items||[];more=!!data.hasMore;var choices=filterCache[kind];facetData=choices&&Date.now()-choices.time<300000?choices.facets:data.facets||{};years=choices&&Date.now()-choices.time<300000?choices.years:data.years||[];renderFilters();grid.replaceChildren();items.forEach(function(item){grid.appendChild(card(item));});
+      items=(data.items||[]).filter(function(item){return !options.excludeLocal||!item.local;});more=!!data.hasMore;var choices=filterCache[kind];facetData=choices&&Date.now()-choices.time<300000?choices.facets:data.facets||{};years=choices&&Date.now()-choices.time<300000?choices.years:data.years||[];renderFilters();grid.replaceChildren();items.forEach(function(item){grid.appendChild(card(item));});
       var filtered=Object.keys(filters).some(function(k){return filters[k]!==defaults[k]&&k!=='sort';});
       status.textContent=items.length?(data.trending?'Trending + Popular · ':data.popular?'TMDB Popular · ':'')+'Titles '+(offset+1)+'–'+(offset+items.length):
         filtered?'No titles match this search.':data.indexing?'The catalogue is importing. Waiting for the first titles…':'No published titles on this page.';
@@ -1440,6 +1440,7 @@ window.VaultcastStalkerVod=function(host,options){
       h('button',{className:'btn ghost',type:'button',text:'Provider folders',onClick:function(){openProvider('folders');}}),
       h('button',{className:'btn ghost',type:'button',text:'Refresh',onClick:function(){pageCache.clear();filterCache={};load(undefined,true);}})
     ];
+    if(options.libraryMode)actions=actions.slice(0,2);
     if(options.manage)actions.push(h('button',{className:'btn ghost',type:'button',text:'Catalogue settings',onClick:options.manage}));
     var catalogue=h('div',{className:'stack'},[
       h('div',{className:'row-head'},[h('h2',{text:kind==='series'?'Series catalogue':'Movie catalogue'})]),
