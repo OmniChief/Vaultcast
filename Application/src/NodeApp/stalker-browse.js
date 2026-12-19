@@ -1,12 +1,22 @@
 'use strict';
 
-const { cleanTitle } = require('./stalker-title');
+const { cleanTitle, isCam } = require('./stalker-title');
 const { englishGenres, cleanPage } = require('./stalker-genres');
 const { enabled, parse, sha } = require('./account-data');
 const { cached } = require('./profile-policy');
 const { q, take, provider, groups, bound, doc, save } = require('./stalker-store');
 const { configHash, phpJson, itemEntry } = require('./stalker-provider');
 const libraryWriter = require('./stalker-library-write');
+
+function cataloguePage(data) {
+  if (!data) return data;
+  return cleanPage({ ...data, items: (data.items || []).map(item => ({
+    ...item,
+    cam: !!item.cam || isCam(item.providerTitle) || isCam(item.quality) ||
+      (item.sources || []).some(source => isCam(source.providerTitle) || isCam(source.quality)),
+    name: cleanTitle(item.name),
+  })) });
+}
 
 const like = (value) => '%' + value.replace(/[!%_]/g, '!$&') + '%';
 
@@ -295,7 +305,7 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
   const importing = await q(pool,
     "SELECT 1 FROM vaultcast_stalker_jobs WHERE kind=? AND status IN ('queued','running','partial') LIMIT 1", [kind]);
   const filters = await cached(root, 'stalker_library_filters_v3_' + kind);
-  return cleanPage({ ok: true, items: items.map(item => ({ ...item, name: cleanTitle(item.name) })), hasMore, trending: opts.sort === 'trending', popular: opts.sort === 'popular', indexing: importing.length > 0, facets: filters?.facets ?? [], years: filters?.years ?? [] });
+  return cataloguePage({ ok: true, items, hasMore, trending: opts.sort === 'trending', popular: opts.sort === 'popular', indexing: importing.length > 0, facets: filters?.facets ?? [], years: filters?.years ?? [] });
 }
 
 // Shared pages are prepared in the worker. Hide library matches from viewers
@@ -322,7 +332,7 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
       if (!libraryAllowed) {
         for (const item of data.items) item.local = false;
       }
-      return cleanPage({ ...data, items: data.items.map(item => ({ ...item, name: cleanTitle(item.name) })) });
+      return cataloguePage(data);
     }
   }
   const data = await queryIndexed(pool, root, feeds, opts, libraryAllowed, decode);

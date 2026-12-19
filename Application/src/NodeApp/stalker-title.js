@@ -10,4 +10,9 @@ function cleanTitle(value) {
   } while (title && title !== previous);
   return title || String(value || '').trim();
 }
-module.exports = { cleanTitle };
+function isCam(value) {
+  const text = String(value || '').trim();
+  return /^(?:[\s|¦│┃\[(\-]*)(?:cam(?:rip)?|hdcam)(?=$|[\s|¦│┃)\]\-:])/i.test(text) ||
+    /[\[(](?:cam(?:rip)?|hdcam)[\])]/i.test(text);
+}
+module.exports = { cleanTitle, isCam };

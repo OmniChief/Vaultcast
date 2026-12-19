@@ -1458,8 +1458,9 @@ window.VaultcastStalkerVod=function(host,options){
       poster.appendChild(image);
     }
     var dot=h('span',{className:'stalker-library-dot '+(item.local?'local':item.verificationPending?'pending':item.available?'available':'unavailable'),title:label,'aria-hidden':'true'});
+    var camBadge=item.cam?h('span',{className:'stalker-cam-badge',title:'CAM source available','aria-label':'CAM source available',html:'<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h11a2 2 0 0 1 2 2v2l4-3v10l-4-3v2a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" fill="currentColor"/></svg>'}):null;
     return h('button',{className:'stalker-vod-card stalker-vod-card-button',type:'button','aria-label':(selected?(kind==='series'||!selected.playable?'Browse ':'Play '):'Unavailable: ')+item.name,disabled:!selected,onClick:open},[
-      h('span',{className:'stalker-vod-poster-frame'},[poster,dot]),
+      h('span',{className:'stalker-vod-poster-frame'},[poster,dot,camBadge]),
       h('span',{className:'stalker-vod-copy'},[h('span',{className:'stalker-vod-title',text:item.name}),h('small',{className:'muted',text:[item.year,(item.genres||[]).join(', ')].filter(Boolean).join(' · ')})])
     ]);
   }

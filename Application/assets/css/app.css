@@ -3518,3 +3518,6 @@ html.tv-remote-device .player-overlay.stalker-library-player.bar-idle .player-ba
 .library-extra-filter { display: flex; align-items: center; gap: 3px; }
 .library-filter-remove { padding: 4px 8px; }
 .library-filter-clear { min-height: 40px; }
+
+.stalker-cam-badge{position:absolute;top:8px;right:8px;z-index:3;display:grid;place-items:center;width:30px;height:26px;border-radius:7px;background:#151a24e8;border:1px solid #ffffff55;color:#ffe0a0;pointer-events:none}
+.stalker-cam-badge svg{width:19px;height:19px}
