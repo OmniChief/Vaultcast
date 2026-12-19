@@ -18180,6 +18180,32 @@ function viewCollectionDetail(){
         }
       }
 
+      // Episode rows span the page and their action buttons sit far from the
+      // play button. Move vertically by row so geometry cannot skip seasons
+      // or strand focus among the actions on the right.
+      var episodeGroup=current&&current.closest?current.closest('.show-season-accordions'):null;
+      if(episodeGroup&&(direction==='up'||direction==='down')){
+        var rows=Array.prototype.filter.call(episodeGroup.querySelectorAll('.show-season-summary,.season-actions,.episode-row'),function(row){
+          var details=row.closest('details');
+          if(details&&!details.open&&!row.matches('.show-season-summary'))return false;
+          return row.matches('.show-season-summary')||Array.prototype.some.call(row.querySelectorAll(remoteSelector),remoteVisible);
+        });
+        var currentRow=current.closest('.show-season-summary,.season-actions,.episode-row');
+        var rowIndex=rows.indexOf(currentRow);
+        if(rowIndex>=0){
+          var nextRow=rows[rowIndex+(direction==='down'?1:-1)];
+          if(nextRow){
+            var destination=nextRow.matches('.show-season-summary')?nextRow:null;
+            if(!destination){
+              var choices=Array.prototype.filter.call(nextRow.querySelectorAll(remoteSelector),remoteVisible);
+              var oldChoices=Array.prototype.filter.call(currentRow.querySelectorAll(remoteSelector),remoteVisible);
+              var slot=oldChoices.indexOf(current);
+              destination=choices[Math.max(0,Math.min(slot,choices.length-1))];
+            }
+            if(destination){destination.focus();destination.scrollIntoView({block:'nearest',inline:'nearest'});return true;}
+          }
+        }
+      }
       var closedFilter=current&&current.closest?current.closest('.stalker-filter-panel'):null;
       if(direction==='down'&&closedFilter&&!closedFilter.open){
         var firstMovie=closedFilter.parentElement&&closedFilter.parentElement.querySelector('.stalker-vod-grid .stalker-vod-card-button:not([disabled])');
