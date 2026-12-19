@@ -3474,6 +3474,5 @@ html.tv-remote-device .player-overlay.stalker-library-player.bar-idle .player-ba
   pointer-events: none !important;
 }
 
-/* Library source controls sit with the section heading. */
-.billboard-copy .library-source-bar { margin-top: 18px; }
-.library-source-bar { display: flex; flex-wrap: wrap; gap: 10px; }
+/* Library source controls sit below section navigation. */
+.library-source-bar { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }

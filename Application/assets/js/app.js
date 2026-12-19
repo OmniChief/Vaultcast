@@ -9324,16 +9324,13 @@ try {
       ])
     ]));
 
-    if(opts.sourceKind) librarySourceBar(host.querySelector('.billboard-copy'),id,opts.sourceKind);
     var footText = opts.footText || '';
     (opts.request || api(path)).then(function(j){
       if (!host.isConnected || host.getAttribute('data-req') !== reqToken) return;
       host.innerHTML = '';
       var list = (j && j.ok && j.items) ? j.items : [];
       if (!list.length) {
-        var emptyHero=sectionHeroEl(id, footText || ((opts.asShows ? 'shows' : 'titles')));
-        if(opts.sourceKind) librarySourceBar(emptyHero,id,opts.sourceKind);
-        host.appendChild(emptyHero);
+        host.appendChild(sectionHeroEl(id, footText || ((opts.asShows ? 'shows' : 'titles'))));
         return;
       }
       if (kind === 'discover') {
@@ -9346,10 +9343,7 @@ try {
         });
       }
       var bb = sectionShowcaseBillboard(list, kind, footText || (title + ' \u00b7 ' + list.length));
-      if (bb) {
-        if(opts.sourceKind) librarySourceBar(bb.querySelector('.billboard-copy')||bb,id,opts.sourceKind);
-        host.appendChild(bb);
-      }
+      if (bb) host.appendChild(bb);
       host.appendChild(rowEl(title, list.map(function(it){ return cardEl(it); }), {
         className: 'row-showcase row-showcase-' + kind, fit:true,
         meta: String(list.length)
@@ -9357,9 +9351,7 @@ try {
     }).catch(function(){
       if (!host.isConnected || host.getAttribute('data-req') !== reqToken) return;
       host.innerHTML = '';
-      var fallbackHero=sectionHeroEl(id, footText || 'Library');
-      if(opts.sourceKind) librarySourceBar(fallbackHero,id,opts.sourceKind);
-      host.appendChild(fallbackHero);
+      host.appendChild(sectionHeroEl(id, footText || 'Library'));
     });
   }
 
@@ -9747,8 +9739,7 @@ try {
       var streamRoot=opts.root||$('#section-view');
       if(streamRoot){
         streamRoot.replaceChildren();
-        var streamHeader=sectionHeroEl(id,'Streaming titles');
-        librarySourceBar(streamHeader,id,streamKind);streamRoot.appendChild(streamHeader);
+        librarySourceBar(streamRoot,id,streamKind);
         var streamHost=h('section',{className:'library-streams'});streamRoot.appendChild(streamHost);
         mountLibraryStreams(streamHost,id,streamKind);
       }
@@ -9809,14 +9800,15 @@ try {
         var heroLabel = label + (list.length && total > list.length ? (' ' + String.fromCharCode(0x00B7) + ' showing '+list.length) : '');
         var showcaseKind = letter ? null : sectionShowcaseKind(id);
         /* billboard replaces the thin section-hero on Movies/Disney/TV/Anime */
-        if (!showcaseKind) {
-          var sectionHero=sectionHeroEl(id,heroLabel);
-          if(streamKind) librarySourceBar(sectionHero,id,streamKind);
-          root.appendChild(sectionHero);
-        }
+        if (!showcaseKind) root.appendChild(sectionHeroEl(id,heroLabel));
         if (j.letters) state._sectionLetters = j.letters;
         mountAzRail(root, id, j.letters || state._sectionLetters || null);
-        if (showcaseKind) mountSectionShowcase(root, id, { footText: heroLabel, asShows: asShows, total: total, request: showcaseRequest, sourceKind:streamKind });
+        if (showcaseKind) mountSectionShowcase(root, id, { footText: heroLabel, asShows: asShows, total: total, request: showcaseRequest });
+        if(streamKind){
+          var sourceHost=document.createElement('div');
+          librarySourceBar(sourceHost,id,streamKind);
+          root.insertBefore(sourceHost.firstChild,root.firstChild);
+        }
         if (j.systems) state._sectionSystems = j.systems;
         mountConsoleFilter(root, id, j.systems || state._sectionSystems || null);
         if (j.facets) state._sectionFacets = j.facets;
