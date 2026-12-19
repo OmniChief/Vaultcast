@@ -270,6 +270,7 @@ async function checkMedia(root, feed, id, kind, item, profile, signal) {
     res.statusCode === 400 && type === 'video/mp4' && data.subarray(0, 64).includes('ftyp')
       ? 200
       : res.statusCode;
+  const matroskaTracks = require('./stalker-matroska').trackHeaders(data);
   const format = data.toString('utf8').trimStart().startsWith('#EXTM3U')
     ? 'HLS playlist'
     : data[0] === 71 && data[188] === 71
@@ -289,6 +290,7 @@ async function checkMedia(root, feed, id, kind, item, profile, signal) {
     loadBalancing: item.use_load_balancing ?? null,
     type: /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(type) ? type : 'unknown',
     format,
+    ...(matroskaTracks ? { matroskaTracks } : {}),
     redirects: result.hops,
     rawHttp: res.statusCode,
     sampleMs: Date.now() - probeStarted,

@@ -305,6 +305,15 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
       if (parental.restricted) {
         return response.status(403).json({ ok: false, error: 'Provider catalogues are unavailable for restricted profiles.' });
       }
+      if (action === 'stalker_subtitles') {
+        return async () => {
+          try {
+            return response.json(await require('./stalker-subtitles').operation(root, settings, user, request.body ?? {}));
+          } catch (error) {
+            return response.status(422).json({ ok: false, error: error.userError ? error.message : 'OpenSubtitles could not be reached.' });
+          }
+        };
+      }
       if (action === 'stalker_art') return response.status(404).json({ ok:false, error:'No locally saved artwork is available.' });
       if (['stalker_offline', 'stalker_offline_file', 'stalker_cancel', 'stalker_delete', 'stalker_download', 'stalker_retry'].includes(action)) {
         const { capabilities } = publicUser(user, settings, await documents(pool, ['permission_roles']), now());
@@ -537,7 +546,7 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
     }
     return operation(request,response);
   });
-  app.post(prefix + '/live/:action(stalker_cancel|stalker_delete|stalker_download|stalker_retry|stalker_updates|stalker_catalogue_control|stalker_manage|stalker_play|stalker_check_media|iptv_preview|iptv_probe)', (request, response, next) => {
+  app.post(prefix + '/live/:action(stalker_subtitles|stalker_cancel|stalker_delete|stalker_download|stalker_retry|stalker_updates|stalker_catalogue_control|stalker_manage|stalker_play|stalker_check_media|iptv_preview|iptv_probe)', (request, response, next) => {
     if (!request.is('application/json')) return unavailable(response);
     json(request, response, error => error ? unavailable(response) : next());
   }, operation);

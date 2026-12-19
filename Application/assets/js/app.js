@@ -574,26 +574,38 @@
     var lang = h('input', { id:'os_lang', value: (navigator.language || 'en').slice(0,2).toLowerCase(), placeholder:'Languages e.g. en,fr', style:'flex:1' });
     var status = h('div', { className:'muted', role:'status', text:'' });
     var list = h('div', { className:'stack', style:'max-height:50vh;overflow:auto;margin-top:12px' });
+    var searchTicket='';
+    var matchField=play.match?h('input',{type:'number',min:'1','aria-label':'TMDB ID',value:play.match.tmdb||'',placeholder:'TMDB ID'}):null;
     var base = '/stream/subtitles/' + play.token;
+    function subtitleRequest(operation, data){
+      if(play.request)return play.request(operation,Object.assign({},data,operation==='download'?{ticket:searchTicket}:{}));
+      return operation==='search'?api(base+'/search?lang='+encodeURIComponent(data.language||'')):
+        api(base+'/download',{method:'POST',body:data});
+    }
     function close(){ overlay.remove(); }
     function search(){
+      if(matchField){
+        if(!/^[1-9]\d{0,9}$/.test(matchField.value)){status.textContent='Enter a valid TMDB ID.';return;}
+        play.match.tmdb=matchField.value;
+      }
       status.textContent = 'Searching OpenSubtitles…';
       list.innerHTML = '';
-      api(base + '/search?lang=' + encodeURIComponent(lang.value || '')).then(function(r){
+      subtitleRequest('search',{language:lang.value||''}).then(function(r){
         if (!r || !r.ok) { status.textContent = (r && r.error) || 'Search failed'; return; }
         var rows = r.results || [];
+        searchTicket=r.ticket||'';
         status.textContent = rows.length ? rows.length + ' result(s). Downloads count towards the daily OpenSubtitles limit.' : 'No subtitles found.';
         rows.forEach(function(it){
           var btn = h('button', { className:'btn primary', text:'Use' });
           btn.onclick = function(){
             btn.disabled = true; status.textContent = 'Downloading…';
-            api(base + '/download', { method:'POST', body:{ file_id: it.file_id, language: it.language } }).then(function(res){
+            subtitleRequest('download',{file_id:it.file_id,language:it.language}).then(function(res){
               btn.disabled = false;
               if (!res || !res.ok) { status.textContent = (res && res.error) || 'Download failed'; toast(status.textContent, { kind:'bad' }); return; }
-              toast('Subtitles saved' + (res.remaining != null ? ' · ' + res.remaining + ' download(s) left today' : ''), { kind:'ok' });
+              if(!play.request)toast('Subtitles saved' + (res.remaining != null ? ' · ' + res.remaining + ' download(s) left today' : ''), { kind:'ok' });
               close();
-              done(res.subtitles || [], it.language);
-            }).catch(function(){ btn.disabled = false; status.textContent = 'Download failed'; });
+              done(play.request?res:res.subtitles||[],it.language);
+            }).catch(function(error){ btn.disabled = false; status.textContent = error.message || 'Download failed'; });
           };
           list.appendChild(h('div', { className:'mm-row' }, [
             h('div', { style:'flex:1;min-width:0' }, [
@@ -604,10 +616,11 @@
             btn
           ]));
         });
-      }).catch(function(){ status.textContent = 'Search failed'; });
+      }).catch(function(error){ status.textContent = error.message || 'Search failed'; });
     }
     lang.addEventListener('keydown', function(e){ if (e.key === 'Enter') search(); });
     card.appendChild(h('h3', { text:'Search OpenSubtitles' }));
+    if(matchField)card.appendChild(h('label',{},['TMDB ID ',matchField]));
     card.appendChild(h('div', { className:'row-actions' }, [ lang, h('button', { className:'btn primary', text:'Search', onClick: search }) ]));
     card.appendChild(status);
     card.appendChild(list);
@@ -5940,7 +5953,7 @@ try {
     if (action === 'iptv_probe' && nativeBase && Array.isArray(body.channels)) {
       native = body.channels.length > 0 && body.channels.every(function(item){ return isStalkerLineupUrl(item && item.url); });
     }
-    var viewerAction = ['stalker_cancel','stalker_delete','stalker_download','stalker_retry','stalker_updates','stalker_catalogue_control','stalker_manage','stalker_play','stalker_check_media'].indexOf(action) >= 0 ||
+    var viewerAction = ['stalker_cancel','stalker_delete','stalker_download','stalker_retry','stalker_updates','stalker_catalogue_control','stalker_manage','stalker_play','stalker_check_media','stalker_subtitles'].indexOf(action) >= 0 ||
       ['xtream_manage','xtream_play','xtream_heartbeat','xtream_stop','xtream_import'].indexOf(action) >= 0;
     var request = viewerAction ? fetch(viewingApi + '/live/' + action, options) : native ? fetch(nativeBase + '/live/' + action, options).then(function(r){
       if (r.status === 503 && r.headers.get('X-Vaultcast-App-Unavailable') === '1') return fetch(LIVE_API + action, options);
@@ -5948,7 +5961,7 @@ try {
     }) : fetch(LIVE_API + action, options);
     return request.then(function(r){
       return r.json().then(function(j){
-        if (r.ok && j && j.ok !== false && action !== 'iptv_probe' && action !== 'radio_save' && action !== 'stalker_play' && action.indexOf('xtream_') !== 0) invalidateLiveData(false);
+        if (r.ok && j && j.ok !== false && action !== 'stalker_subtitles' && action !== 'iptv_probe' && action !== 'radio_save' && action !== 'stalker_play' && action.indexOf('xtream_') !== 0) invalidateLiveData(false);
         return { ok: r.ok, status: r.status, body: j };
       });
     });
@@ -6484,6 +6497,41 @@ try {
     if(tvSelectPicker){playControl.focus({preventScroll:true});playControl.scrollIntoView({block:'nearest'});}
     var tools=detailPlayerTools(host),trackBar=h('div',{className:'player-tracks',role:'group','aria-label':'Audio and subtitles'}),audioLabel=h('label',{},[h('span',{text:'Audio'}),h('select',{'aria-label':'Audio track'})]),subtitleLabel=h('label',{},[h('span',{text:'Subtitles'}),h('select',{'aria-label':'Subtitles'},[h('option',{value:'-1',text:'Off'})])]),audioSelect=audioLabel.querySelector('select'),subtitleSelect=subtitleLabel.querySelector('select'),trackNote=h('span',{className:'player-track-note',role:'status'}),hasTracks=false,usingStreamAudio=false,usingStreamSubtitles=false;
     trackBar.append(audioLabel,subtitleLabel,trackNote);trackBar.hidden=true;tools.appendChild(trackBar);
+    var downloadedTrack=null,downloadedUrl=null;
+    function removeDownloadedTrack(){
+      if(downloadedTrack)downloadedTrack.remove();
+      if(downloadedUrl)URL.revokeObjectURL(downloadedUrl);
+      downloadedTrack=null;downloadedUrl=null;
+    }
+    if(context.subtitleMatch){
+      tools.appendChild(h('button',{type:'button',className:'btn ghost sm',text:'Get subtitles',onClick:function(){
+        var match=context.subtitleMatch()||{};
+        function searchMatch(){
+        openSubtitleSearch(document.body,{match:match,request:function(operation,data){
+          return stalkerPost('stalker_subtitles',Object.assign({},match,data,{operation:operation}));
+        }},function(result){
+          if(!alive||!result.vtt)return;
+          removeDownloadedTrack();
+          downloadedUrl=URL.createObjectURL(new Blob([result.vtt],{type:'text/vtt'}));
+          downloadedTrack=h('track',{kind:'subtitles',label:'Downloaded subtitles',srclang:'und',src:downloadedUrl});
+          downloadedTrack.addEventListener('load',function(){if(downloadedTrack){if(stream&&Number.isInteger(stream.subtitleTrack))stream.subtitleTrack=-1;downloadedTrack.track.mode='showing';refreshTracks(stream);}});
+          downloadedTrack.addEventListener('error',function(){removeDownloadedTrack();trackNote.textContent='Could not load subtitles.';trackBar.hidden=false;});
+          video.appendChild(downloadedTrack);downloadedTrack.track.mode='hidden';
+        });
+        }
+        if(match.tmdb&&(match.kind!=='episode'||(match.season!=null&&match.episode!=null))){searchMatch();return;}
+        var overlay=h('div',{className:'confirm-overlay'}),card=h('div',{className:'confirm-card'}),idField=h('input',{type:'number',min:'1',placeholder:'TMDB ID','aria-label':'TMDB ID',value:match.tmdb||''});
+        var seasonField=h('input',{type:'number',min:'0',placeholder:'Season','aria-label':'Season',value:match.season==null?'':match.season}),episodeField=h('input',{type:'number',min:'1',placeholder:'Episode','aria-label':'Episode',value:match.episode==null?'':match.episode});
+        var note=h('p',{className:'muted',role:'status'});
+        card.append(h('h3',{text:'Match subtitles'}),h('p',{text:'Enter the TMDB ID for this title.'}),idField);
+        if(match.kind==='episode')card.append(seasonField,episodeField);
+        card.append(note,h('button',{type:'button',className:'btn primary',text:'Search subtitles',onClick:function(){
+          if(!/^[1-9]\d{0,9}$/.test(idField.value)||(match.kind==='episode'&&(!/^\d+$/.test(seasonField.value)||! /^[1-9]\d*$/.test(episodeField.value)))){note.textContent='Enter a valid TMDB ID and episode numbers if applicable.';return;}
+          match.tmdb=idField.value;if(match.kind==='episode'){match.season=seasonField.value;match.episode=episodeField.value;}overlay.remove();searchMatch();
+        }}),h('button',{type:'button',className:'btn',text:'Cancel',onClick:function(){overlay.remove();}}));
+        overlay.appendChild(card);document.body.appendChild(overlay);idField.focus();
+      }}));
+    }
     var autoNext=null;
     if(context.nextEpisode){autoNext=h('input',{type:'checkbox',checked:state._stalkerAutoNext!==false,'aria-label':'Automatically play next episode'});autoNext.addEventListener('change',function(){state._stalkerAutoNext=autoNext.checked;});tools.appendChild(h('label',{className:'player-auto-next'},[autoNext,' Automatically play next episode']));}
     function refreshTracks(stream){
@@ -6496,11 +6544,26 @@ try {
       var audVal=stream&&Number.isInteger(stream.audioTrack)?stream.audioTrack:-1;
       var subVal=stream&&Number.isInteger(stream.subtitleTrack)?stream.subtitleTrack:-1;
       if(audioTracks.length){audioSelect.replaceChildren();audioTracks.forEach(function(track,index){var label=track.name||track.label||track.lang||track.language||('Track '+(index+1));if(track.channels)label+=' · '+track.channels+'ch';audioSelect.appendChild(h('option',{value:String(index),text:label,selected:index===audVal||(!stream&&track.enabled)}));});audioLabel.style.display='grid';hasTracks=true;}else audioLabel.style.display='none';
-      if(subTracks.length){subtitleSelect.replaceChildren(h('option',{value:'-1',text:'Off',selected:usingStreamSubtitles?subVal<0:!nativeSubtitles.some(function(track){return track.mode==='showing';})}));subTracks.forEach(function(track,index){var label=track.name||track.label||track.lang||track.language||('Subtitle '+(index+1));subtitleSelect.appendChild(h('option',{value:String(index),text:label,selected:usingStreamSubtitles?index===subVal:track.mode==='showing'}));});subtitleLabel.style.display='grid';hasTracks=true;}else subtitleLabel.style.display='none';
+      var localShowing=!!(downloadedTrack&&downloadedTrack.track.mode==='showing');
+      if(subTracks.length||downloadedTrack){
+        subtitleSelect.replaceChildren(h('option',{value:'-1',text:'Off',selected:!localShowing&&(usingStreamSubtitles?subVal<0:!nativeSubtitles.some(function(track){return track.mode==='showing';}))}));
+        subTracks.forEach(function(track,index){
+          if(downloadedTrack&&track===downloadedTrack.track)return;
+          var label=track.name||track.label||track.lang||track.language||('Subtitle '+(index+1));
+          subtitleSelect.appendChild(h('option',{value:String(index),text:label,selected:!localShowing&&(usingStreamSubtitles?index===subVal:track.mode==='showing')}));
+        });
+        if(downloadedTrack)subtitleSelect.appendChild(h('option',{value:'downloaded',text:'Downloaded subtitles',selected:localShowing}));
+        subtitleLabel.style.display='grid';hasTracks=true;
+      }else subtitleLabel.style.display='none';
       trackBar.hidden=!hasTracks;
     }
     audioSelect.onchange=function(){var index=Number(audioSelect.value);if(usingStreamAudio&&stream&&Number.isInteger(stream.audioTrack))stream.audioTrack=index;else if(video.audioTracks&&video.audioTracks[index]){for(var i=0;i<video.audioTracks.length;i++)video.audioTracks[i].enabled=i===index;}};
-    subtitleSelect.onchange=function(){var index=Number(subtitleSelect.value);if(usingStreamSubtitles&&stream&&Number.isInteger(stream.subtitleTrack))stream.subtitleTrack=index;else{var tracks=Array.from(video.textTracks||[]).filter(function(track){return track.kind==='subtitles'||track.kind==='captions';});tracks.forEach(function(track,i){track.mode=i===index?'showing':'disabled';});}};
+    subtitleSelect.onchange=function(){
+      var local=subtitleSelect.value==='downloaded',index=local?-1:Number(subtitleSelect.value);
+      if(usingStreamSubtitles&&stream&&Number.isInteger(stream.subtitleTrack))stream.subtitleTrack=index;
+      var tracks=Array.from(video.textTracks||[]).filter(function(track){return track.kind==='subtitles'||track.kind==='captions';});
+      tracks.forEach(function(track,i){track.mode=(local?downloadedTrack&&track===downloadedTrack.track:!usingStreamSubtitles&&i===index)?'showing':'disabled';});
+    };
     ['addtrack','removetrack','change'].forEach(function(event){if(video.audioTracks)video.audioTracks.addEventListener(event,function(){refreshTracks(stream);});if(video.textTracks)video.textTracks.addEventListener(event,function(){refreshTracks(stream);});});
     var playbackTimer=null,nativeWatch=null,lastPosition=0,lastProgress=Date.now();
     function clearPlaybackTimer(){clearTimeout(playbackTimer);playbackTimer=null;}
@@ -6523,6 +6586,7 @@ try {
     addCentrePlay(frame,video,play);
     function cleanupProvider(){
       if(!alive)return;alive=false;
+      removeDownloadedTrack();
       clearPlaybackTimer();clearInterval(nativeWatch);nativeWatch=null;
       if(frame._removeBarHandlers)frame._removeBarHandlers();
       if(heartbeat)clearInterval(heartbeat);heartbeat=null;
@@ -6679,6 +6743,13 @@ try {
           }
           startStalkerLibraryPlayer(host,result.source,item,{
             id:id,nextEpisode:nextEpisode,onPlaybackFailure:failed,
+            subtitleMatch:function(){
+              var series=!!(item.showName||item.kind==='series'||item.seasonId);
+              var tmdb=tmdbInfo&&tmdbInfo.id||item.tmdb_id||'';
+              if(!series)return {tmdb:tmdb,kind:'movie'};
+              var season=item.season==null?item.season_number:item.season,episode=item.episode==null?item.episode_number:item.episode;
+              return {tmdb:tmdb,kind:'episode',season:season,episode:episode};
+            },
             onError:function(message){if(valid()&&run===serial){status.className='muted';status.textContent=message;}},
             onPlaying:function(){if(valid()&&run===serial){status.className='muted';status.textContent='';button.disabled=false;}},
             onEnded:function(){if(valid()&&run===serial&&nextEpisode)playStalkerItem(feed,nextEpisode,null);},
