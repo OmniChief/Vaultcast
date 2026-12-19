@@ -410,6 +410,11 @@ module.exports = function libraryWriter(decode) {
     if (!available && m) sets.genres = m.genres ?? [];
     if (m) {
       for (const field of Object.keys(sets)) m[field] = unique(sets[field]);
+      // Provider refreshes must retain a title already resolved by TMDB.
+      if (previous.tmdbTitleResolved && previous.tmdb_id && String(previous.tmdb_id) === String(m.tmdb_id)) {
+        m.name = previous.name;
+        m.tmdbTitleResolved = 1;
+      }
       await q(
         pool,
         'UPDATE vaultcast_stalker_library SET title=?,year=COALESCE(?,year),payload=?,available=?,unavailable_since=IF(?=1,NULL,COALESCE(unavailable_since,?)) WHERE id=?',
@@ -455,7 +460,7 @@ module.exports = function libraryWriter(decode) {
   async function resolveTitles(pool, kind, entries) {
     const settings = await doc(pool, 'settings');
     const key = String(settings.posters?.tmdb_api_key || '').trim();
-    if (!key) return;
+    if (!key) return new Map();
     const bearer = key.length > 60 && key.split('.').length === 3;
     const pending = new Map();
     async function resolve(id) {
@@ -487,24 +492,46 @@ module.exports = function libraryWriter(decode) {
         if (match.original) entry.o_name = match.original;
       }
     }
+    return pending;
   }
   // Resolve titles outside the catalogue import transaction so provider
   // requests cannot hold database locks while an administrator controls jobs.
   async function refreshTitles(pool) {
+    const settings = await doc(pool, 'settings');
+    if (!String(settings.posters?.tmdb_api_key || '').trim()) return 0;
     const rows = await q(pool,
-      "SELECT id,kind,payload FROM vaultcast_stalker_library WHERE tmdb_id<>'' AND kind IN ('vod','series') AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleResolved')),'')<> '1' LIMIT 40");
-    for (const row of rows) {
-      const entry = parse(row.payload);
-      if (!entry.tmdb_id) continue;
-      await resolveTitles(pool, row.kind, [entry]);
-      if (!entry.o_name && !entry.name) continue;
-      const saved = await doc(pool, 'stalker-tmdb-title-v1:' + row.kind + ':' + entry.tmdb_id);
-      if (!saved.title) continue;
-      entry.name = saved.title;
-      entry.tmdbTitleResolved = 1;
-      await q(pool, 'UPDATE vaultcast_stalker_library SET title=?,payload=? WHERE id=?',
-        [take(entry.name, 500), JSON.stringify(entry), row.id]);
+      "SELECT id,kind,tmdb_id,payload FROM vaultcast_stalker_library WHERE tmdb_id<>'' AND kind IN ('vod','series') AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleResolved')),'')<>'1' AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleRetryAfter')) AS UNSIGNED),0)<=? ORDER BY id LIMIT 40",
+      [now()]);
+    for (const kind of ['vod','series']) {
+      const batch = rows.filter(row => row.kind === kind).map(row => ({...row, entry: {...parse(row.payload), tmdb_id: String(row.tmdb_id)}}));
+      if (!batch.length) continue;
+      const matches = await resolveTitles(pool, kind, batch.map(row => row.entry));
+      for (const row of batch) {
+        const match = matches.get(String(row.tmdb_id));
+        await transaction(pool, async connection => {
+          const current = (await q(connection, 'SELECT payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
+          if (!current || String(current.tmdb_id) !== String(row.tmdb_id)) return;
+          const entry = parse(current.payload);
+          if (entry.tmdbTitleResolved) return;
+          if (!match?.title) {
+            // Failed IDs should not block the rest of the catalogue.
+            entry.tmdbTitleRetryAfter = now() + 900;
+            await q(connection, 'UPDATE vaultcast_stalker_library SET payload=? WHERE id=?', [JSON.stringify(entry), row.id]);
+            return;
+          }
+          entry.name = match.title;
+          entry.tmdbTitleResolved = 1;
+          delete entry.tmdbTitleRetryAfter;
+          if (match.original) entry.o_name = match.original;
+          await q(connection, 'UPDATE vaultcast_stalker_library SET title=?,payload=? WHERE id=?',
+            [take(entry.name, 500), JSON.stringify(entry), row.id]);
+          if (current.year) await q(connection,
+            'INSERT IGNORE INTO vaultcast_stalker_aliases(catalogue_id,title_key,year) VALUES(?,?,?)',
+            [row.id, sha(title(entry.name)), current.year]);
+        });
+      }
     }
+    return rows.length;
   }
   async function publish(pool, feed, kind, generation, rows) {
     if (!rows.length) return;

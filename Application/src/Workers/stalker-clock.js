@@ -31,6 +31,8 @@ module.exports = function startStalkerWorkers(root, db) {
     running = false,
     nextTrending = 0,
     trendingRunning = false,
+    nextTitles = 0,
+    titlesRunning = false,
     first = 0,
     operations = 0;
   let flagsInitialized = false;
@@ -94,6 +96,16 @@ module.exports = function startStalkerWorkers(root, db) {
         flagsInitialized = true;
       }
       await heartbeats(version);
+      // Resolve existing catalogue titles even when no import is running.
+      if (!titlesRunning && Date.now() >= nextTitles) {
+        nextTitles = Date.now() + 60000;
+        titlesRunning = true;
+        void guarded.run(async pool => {
+          const library = require('../NodeApp/stalker-library-write')(db.services().decode);
+          const count = await library.refreshTitles(pool);
+          if (!count) nextTitles = Date.now() + 900000;
+        }).catch(() => {}).finally(() => { titlesRunning = false; });
+      }
       // Refresh shared rankings independently of viewer requests and catalogue scans.
       if (!trendingRunning && Date.now() >= nextTrending) {
         nextTrending = Date.now() + 900000;
