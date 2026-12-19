@@ -53,6 +53,33 @@ final class OpenSubtitles {
         return trim((string)(self::config()['api_key'] ?? '')) !== '';
     }
 
+    /** Check the supplied draft credentials without saving or downloading subtitles. */
+    public static function testConnection(array $draft): array {
+        $previous = self::$config;
+        try {
+            self::$config = self::mergeSettings(['opensubtitles' => self::config()], $draft)['opensubtitles'];
+            $config = self::config();
+            if (!self::configured()) return ['ok' => false, 'error' => 'OpenSubtitles requires an API key as well as your account credentials. Add the key from your OpenSubtitles API consumers page.'];
+            [$status] = self::request('GET', self::API . '/infos/languages');
+            if ($status !== 200) return ['ok' => false, 'error' => $status === 401 || $status === 403
+                ? 'OpenSubtitles rejected the API key.' : 'OpenSubtitles connection failed (HTTP ' . $status . ').'];
+            $username = trim((string)($config['username'] ?? ''));
+            $password = (string)($config['password'] ?? '');
+            if (($username === '') !== ($password === '')) return ['ok' => false, 'error' => 'Enter both the OpenSubtitles username and password to test the account.'];
+            if ($username !== '') {
+                [$status, $data] = self::request('POST', self::API . '/login', ['username' => $username, 'password' => $password]);
+                if ($status !== 200 || empty($data['token'])) return ['ok' => false, 'error' => $status === 401 || $status === 403
+                    ? 'API connection succeeded, but OpenSubtitles rejected the account login.' : 'OpenSubtitles login failed (HTTP ' . $status . ').'];
+                return ['ok' => true, 'message' => 'API connection and account login succeeded.'];
+            }
+            return ['ok' => true, 'message' => 'API connection succeeded. No account login was tested.'];
+        } catch (RuntimeException $error) {
+            return ['ok' => false, 'error' => 'Could not reach OpenSubtitles. Check the server internet connection.'];
+        } finally {
+            self::$config = $previous;
+        }
+    }
+
     /** May this user search/download? Admins always; others only when the admin allowed it. */
     public static function allowed(array $user): bool {
         if (!self::configured()) return false;

@@ -11491,6 +11491,7 @@ try {
           ])
         ]));
         var os = s.opensubtitles || {};
+        var osTestStatus=h('p',{className:'muted',role:'status'});
         body.appendChild(h('div', { className:'stack', style:'margin-top:24px' }, [
           h('h3', { text:'OpenSubtitles' }),
           h('p', { className:'muted', text:'Adds “Search OpenSubtitles…” to the player’s subtitle menu. Get an API key from your opensubtitles.com account (API consumers). The username and password are optional and raise the daily download limit. Downloaded subtitles are converted to WebVTT and saved next to the video (or in this server’s data folder when the library is read-only), so every user sees them. Keys are stored in the server settings only.' }),
@@ -11502,6 +11503,13 @@ try {
           fieldEl('os_languages','Default languages (comma separated)', os.languages||'en', 'text'),
           h('label', {}, [ h('input', { id:'os_allow_users', type:'checkbox', checked: !!os.allow_users }), ' Let non-admin users add subtitles: OpenSubtitles downloads (shared daily limit) and file uploads' ]),
           h('div', { className:'row-actions' }, [
+            h('button', { className:'btn', text:'Test connection', onClick:function(e){
+              var button=e.currentTarget;button.disabled=true;osTestStatus.textContent='Testing OpenSubtitles…';
+              api('/admin/opensubtitles/test',{method:'POST',body:{api_key:$('#os_api_key').value,password:$('#os_password').value,username:$('#os_username').value}}).then(function(r){
+                osTestStatus.textContent=r.message||r.error||'Connection test failed.';
+                osTestStatus.className=r.ok?'text-ok':'text-bad';
+              }).catch(function(){osTestStatus.textContent='Could not reach the Vaultcast server.';}).finally(function(){button.disabled=false;});
+            }}),
             h('button', { className:'btn primary', text:'Save OpenSubtitles', onClick: function(){
               saveSettings({ opensubtitles: {
                 api_key: $('#os_api_key').value, password: $('#os_password').value,
@@ -11512,7 +11520,8 @@ try {
             (os.api_key_set || os.password_set) ? h('button', { className:'btn', text:'Remove saved key and password', onClick: function(){
               saveSettings({ opensubtitles: { clear_api_key:true, clear_password:true } });
             }}) : null
-          ])
+          ]),
+          osTestStatus
         ]));
       } else if (tab === 'queue') {
         body.appendChild(h('div', { className:'stack' }, [

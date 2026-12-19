@@ -1,5 +1,9 @@
 <?php
 declare(strict_types=1);
+if ($path === '/admin/opensubtitles/test' && $method === 'POST') {
+    Auth::requireAdmin();
+    json_out(OpenSubtitles::testConnection(body_json()));
+}
 if ($path==='/admin/site-artwork' && $method==='POST') {
     try {json_out(SiteArtwork::save(body_json()));}
     catch (InvalidArgumentException $error) {json_error($error->getMessage(),422);}
