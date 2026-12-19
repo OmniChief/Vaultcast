@@ -11,8 +11,7 @@ function cleanTitle(value) {
   return title || String(value || '').trim();
 }
 function isCam(value) {
-  const text = String(value || '').trim();
-  return /(?:^|[|¦│┃[(\-:])\s*(?:cam(?:rip)?|hdcam)(?=$|[\s|¦│┃)\]\-:])/i.test(text) ||
-    /[\[(](?:cam(?:rip)?|hdcam)[\])]/i.test(text);
+  // Providers place quality tags before or after the title, sometimes in brackets.
+  return /(?<![\p{L}\p{N}])(?:cam(?:rip)?|hdcam)(?![\p{L}\p{N}])/iu.test(String(value || ''));
 }
 module.exports = { cleanTitle, isCam };

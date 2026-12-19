@@ -612,7 +612,7 @@ module.exports = function libraryWriter(decode) {
       for (const row of batch) {
         const match = matches.get(String(row.tmdb_id));
         await transaction(pool, async connection => {
-          const current = (await q(connection, 'SELECT payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
+          const current = (await q(connection, 'SELECT title,payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
           if (!current || String(current.tmdb_id) !== String(row.tmdb_id)) return;
           const entry = parse(current.payload);
           if (entry.tmdbTitleResolved && entry.tmdbDateChecked) return;
@@ -622,6 +622,10 @@ module.exports = function libraryWriter(decode) {
             await q(connection, 'UPDATE vaultcast_stalker_library SET payload=? WHERE id=?', [JSON.stringify(entry), row.id]);
             return;
           }
+          // Inspect the full provider title before replacing its display name.
+          entry.cam = !!entry.cam || [entry.providerTitle, entry.providerTitle ? '' : current.title,
+            entry.quality, entry.category].some(isCam);
+          if (!entry.providerTitle) entry.providerTitle = current.title;
           entry.name = match.title;
           entry.tmdbTitleResolved = 1;
           entry.tmdbDateChecked = 1;
