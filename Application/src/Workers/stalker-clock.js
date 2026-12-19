@@ -31,8 +31,6 @@ module.exports = function startStalkerWorkers(root, db) {
     running = false,
     nextTrending = 0,
     trendingRunning = false,
-    nextTitleRefresh = 0,
-    titleRefreshRunning = false,
     first = 0,
     operations = 0;
   let flagsInitialized = false;
@@ -103,24 +101,15 @@ module.exports = function startStalkerWorkers(root, db) {
         void guarded.run(async pool => {
             const settings = await doc(pool, 'settings');
             if (!String(settings.posters?.tmdb_api_key || '').trim()) return;
-            const { trendingCatalogue, popularCatalogue, prepareCatalogue } = require('../NodeApp/stalker-browse');
-            const { savedFeeds } = require('../NodeApp/stalker-feeds');
-            const feeds = (savedFeeds(await doc(pool, 'live_iptv')) || []).filter(feed => enabled(feed.enabled));
+            const { trendingCatalogue, popularCatalogue } = require('../NodeApp/stalker-browse');
             for (const kind of ['vod', 'series']) {
               const rows = await q(pool, 'SELECT 1 FROM vaultcast_stalker_library WHERE kind=? AND available=1 LIMIT 1', [kind]);
               if (rows.length) {
                 await trendingCatalogue(pool, kind).catch(() => {});
                 await popularCatalogue(pool, kind).catch(() => {});
-                await prepareCatalogue(pool, root, feeds, kind, db.services().decode).catch(() => {});
               }
             }
           }).catch(() => {}).finally(() => { trendingRunning = false; });
-      }
-      if (!titleRefreshRunning && Date.now() >= nextTitleRefresh) {
-        nextTitleRefresh = Date.now() + 900000;
-        titleRefreshRunning = true;
-        guarded.run(async pool => require('../NodeApp/stalker-library-write')(db.services().decode).refreshTitles(pool))
-          .catch(() => {}).finally(() => { titleRefreshRunning = false; });
       }
       const start = first;
       for (let index = 0; index < workers.length; index++) {
