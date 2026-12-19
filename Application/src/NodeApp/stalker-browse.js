@@ -199,14 +199,58 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
     order +
     ' LIMIT 49 OFFSET ' +
     bound(opts.offset, 0, 1000000);
-  const rows = await q(
-    pool,
-    'SELECT c.id,c.available,c.unavailable_since,c.payload FROM (' +
-      page +
-      ') page_ids JOIN vaultcast_stalker_library c ON c.id=page_ids.id ORDER BY ' +
-      order,
-    [...joinArgs, ...args],
-  );
+  const offset = bound(opts.offset, 0, 1000000);
+  let rows;
+  if (rankedPage(opts)) {
+    // Rank a bounded set of primary keys in memory. Sorting the entire
+    // library with FIELD forces a large disk sort for every page.
+    const valid = rankedIds.length ? await q(pool,
+      'SELECT id FROM vaultcast_stalker_library FORCE INDEX (PRIMARY) WHERE id IN (' +
+        rankedIds.map(() => '?').join(',') + ') AND kind=? AND available=1', [...rankedIds, kind]) : [];
+    const validSet = new Set(valid.map(row => row.id));
+    const ranked = rankedIds.filter(id => validSet.has(id));
+    let ids = ranked.slice(offset, offset + 49);
+    if (ids.length < 49) {
+      const exclusion = ranked.length ? ' AND id NOT IN (' + ranked.map(() => '?').join(',') + ')' : '';
+      const remainingOffset = Math.max(0, offset - ranked.length);
+      const extra = await q(pool,
+        'SELECT id FROM vaultcast_stalker_library FORCE INDEX (library_title_full) WHERE kind=? AND available=1' +
+          exclusion + ' ORDER BY title,id LIMIT ' + (49 - ids.length) + ' OFFSET ' + remainingOffset,
+        [kind, ...ranked]);
+      ids.push(...extra.map(row => row.id));
+      if (ids.length < 49) {
+        // Only count the available remainder when paging beyond it.
+        let unavailableOffset = 0;
+        if (remainingOffset) {
+          const [count] = await q(pool,
+            'SELECT COUNT(*) AS n FROM vaultcast_stalker_library WHERE kind=? AND available=1' + exclusion,
+            [kind, ...ranked]);
+          unavailableOffset = Math.max(0, remainingOffset - Number(count.n));
+        }
+        const unavailable = await q(pool,
+          'SELECT id FROM vaultcast_stalker_library FORCE INDEX (library_title_full) WHERE kind=? AND available=0' +
+            ' ORDER BY title,id LIMIT ' + (49 - ids.length) + ' OFFSET ' + unavailableOffset, [kind]);
+        ids.push(...unavailable.map(row => row.id));
+      }
+    }
+    if (!ids.length) rows = [];
+    else {
+      const all = await q(pool,
+        'SELECT id,available,unavailable_since,payload FROM vaultcast_stalker_library FORCE INDEX (PRIMARY) WHERE id IN (' +
+          ids.map(() => '?').join(',') + ') AND kind=?', [...ids, kind]);
+      const byId = new Map(all.map(row => [row.id, row]));
+      rows = ids.map(id => byId.get(id)).filter(Boolean);
+    }
+  } else {
+    rows = await q(
+      pool,
+      'SELECT c.id,c.available,c.unavailable_since,c.payload FROM (' +
+        page +
+        ') page_ids JOIN vaultcast_stalker_library c ON c.id=page_ids.id ORDER BY ' +
+        order,
+      [...joinArgs, ...args],
+    );
+  }
   const hasMore = rows.length > 48;
   if (hasMore) rows.pop();
   const offers = new Map();
@@ -214,7 +258,7 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
     const ids = rows.map((row) => row.id);
     const sources = await q(
       pool,
-      'SELECT catalogue_id,feed_id,config,payload FROM vaultcast_stalker_offers WHERE available=1 AND catalogue_id IN (' +
+      'SELECT catalogue_id,feed_id,config,payload FROM vaultcast_stalker_offers FORCE INDEX (offer_title) WHERE available=1 AND catalogue_id IN (' +
         ids.map(() => '?').join(',') +
         ') ORDER BY feed_id,item_id',
       ids,
@@ -250,21 +294,23 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
 // Shared pages are prepared in the worker. Hide library matches from viewers
 // without library permission before returning a page.
 function preparedKey(kind, sort, offset) {
-  return 'stalker-prepared-v1:' + kind + ':' + sort + ':' + offset;
+  return 'stalker-prepared-v2:' + kind + ':' + sort + ':' + offset;
 }
 function feedSignature(feeds) {
   return sha(JSON.stringify(feeds.map(feed => [feed.id, configHash(feed)]).sort((a,b) => a[0].localeCompare(b[0]))));
 }
-function commonPage(opts) {
-  const offset = Number(opts.offset || 0);
-  return ['trending', 'popular'].includes(opts.sort) && [0, 48, 96].includes(offset) &&
+function rankedPage(opts) {
+  return ['trending', 'popular'].includes(opts.sort) &&
     !['q','language','audience','genre','year','letter','availability'].some(key => opts[key]);
+}
+function commonPage(opts) {
+  return rankedPage(opts) && [0, 48, 96].includes(Number(opts.offset || 0));
 }
 async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
   const kind = opts.kind === 'series' ? 'series' : 'vod';
   if (commonPage(opts)) {
     const page = await doc(pool, preparedKey(kind, opts.sort, Number(opts.offset || 0)));
-    if (page.signature === feedSignature(feeds) && page.created > Date.now() - 1800000 && page.data?.ok) {
+    if (page.signature === feedSignature(feeds) && page.created > Date.now() - (page.data?.indexing ? 60000 : 900000) && page.data?.ok) {
       const data = page.data;
       if (!libraryAllowed) {
         for (const item of data.items) item.local = false;
@@ -272,12 +318,18 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
       return data;
     }
   }
-  return queryIndexed(pool, root, feeds, opts, libraryAllowed, decode);
+  const data = await queryIndexed(pool, root, feeds, opts, libraryAllowed, decode);
+  if (commonPage(opts) && libraryAllowed && data.ok) {
+    await save(pool, preparedKey(kind, opts.sort, Number(opts.offset || 0)), {
+      signature: feedSignature(feeds), created: Date.now(), data,
+    }).catch(() => {});
+  }
+  return data;
 }
 async function prepareCatalogue(pool, root, feeds, kind, decode) {
   const signature = feedSignature(feeds);
   for (const sort of ['trending', 'popular']) {
-    for (const offset of [0, 48, 96]) {
+    for (const offset of [0]) {
       const data = await queryIndexed(pool, root, feeds, { kind, sort, offset }, true, decode);
       if (data.ok) await save(pool, preparedKey(kind, sort, offset), { signature, created: Date.now(), data });
     }
