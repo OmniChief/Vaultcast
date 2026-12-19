@@ -1,6 +1,6 @@
 'use strict';
 
-const { cleanTitle } = require('./stalker-title');
+const { cleanTitle, isCam } = require('./stalker-title');
 const { englishGenres } = require('./stalker-genres');
 const { randomBytes } = require('crypto');
 const { q, take, cache, doc, save, transaction } = require('./stalker-store');
@@ -285,6 +285,7 @@ module.exports = function libraryWriter(decode) {
         .exec(m.quality + ' ' + m.name + ' ' + category)?.[1]
         .toUpperCase() ?? m.quality;
     m.providerTitle = text(row.name ?? row.o_name ?? m.name);
+    m.cam = [row.name, row.o_name, row.quality, category].some(isCam);
     m.name = displayTitle(m.name);
     m.category = category;
     m.kind = kind;
@@ -406,6 +407,7 @@ module.exports = function libraryWriter(decode) {
     if (!available && m) sets.genres = m.genres ?? [];
     if (m) {
       for (const field of Object.keys(sets)) m[field] = field === 'genres' ? englishGenres(sets[field]) : unique(sets[field]);
+      m.cam = !!m.cam || !!previous.cam;
       // Preserve IDs and lookup progress obtained independently of the provider.
       if (!m.tmdb_id && previous.tmdb_id) m.tmdb_id = previous.tmdb_id;
       if (previous.tmdbDateChecked) { m.tmdbDateChecked = 1; m.release_date = previous.release_date || null; }
@@ -515,6 +517,8 @@ module.exports = function libraryWriter(decode) {
         const name = cleanTitle(current.title);
         if (name === current.title) return;
         const entry = parse(current.payload);
+        entry.cam = !!entry.cam || isCam(current.title) || isCam(entry.providerTitle);
+        if (!entry.providerTitle) entry.providerTitle = current.title;
         entry.name = name;
         if (current.tmdb_id) {
           delete entry.tmdbTitleResolved;

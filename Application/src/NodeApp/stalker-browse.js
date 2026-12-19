@@ -18,6 +18,26 @@ function cataloguePage(data) {
   })) });
 }
 
+// Older catalogue payloads may predate providerTitle. Recover quality tags
+// from the original offer and retained staging data for the visible page.
+async function recoverCam(pool, data) {
+  if (!data?.items?.length) return data;
+  const ids = data.items.filter(item => !item.cam).map(item => item.catalogueId).filter(id => /^[a-f0-9]{32}$/.test(id));
+  if (!ids.length) return data;
+  const rows = await q(pool,
+    'SELECT o.catalogue_id,o.payload,s.payload AS raw,s.category FROM vaultcast_stalker_offers o ' +
+    'LEFT JOIN vaultcast_stalker_staging s ON s.feed_id=o.feed_id AND s.kind=o.kind ' +
+    'AND s.generation=o.generation AND s.item_id=o.item_id WHERE o.available=1 AND o.catalogue_id IN (' +
+    ids.map(() => '?').join(',') + ')', ids);
+  const cams = new Set();
+  for (const row of rows) {
+    const offer = parse(row.payload), raw = parse(row.raw);
+    if ([offer?.providerTitle, offer?.name, offer?.quality, raw?.name, raw?.o_name, raw?.quality, row.category].some(isCam))
+      cams.add(row.catalogue_id);
+  }
+  return { ...data, items: data.items.map(item => ({ ...item, cam: item.cam || cams.has(item.catalogueId) })) };
+}
+
 const like = (value) => '%' + value.replace(/[!%_]/g, '!$&') + '%';
 
 async function localMatches(pool, items, kind, title) {
@@ -332,7 +352,7 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
       if (!libraryAllowed) {
         for (const item of data.items) item.local = false;
       }
-      return cataloguePage(data);
+      return recoverCam(pool, cataloguePage(data));
     }
   }
   const data = await queryIndexed(pool, root, feeds, opts, libraryAllowed, decode);
@@ -341,7 +361,7 @@ async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
       signature: feedSignature(feeds), created: Date.now(), data,
     }).catch(() => {});
   }
-  return data;
+  return recoverCam(pool, data);
 }
 async function prepareCatalogue(pool, root, feeds, kind, decode) {
   const signature = feedSignature(feeds);

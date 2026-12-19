@@ -12,7 +12,7 @@ function cleanTitle(value) {
 }
 function isCam(value) {
   const text = String(value || '').trim();
-  return /^(?:[\s|¦│┃\[(\-]*)(?:cam(?:rip)?|hdcam)(?=$|[\s|¦│┃)\]\-:])/i.test(text) ||
+  return /(?:^|[|¦│┃[(\-:])\s*(?:cam(?:rip)?|hdcam)(?=$|[\s|¦│┃)\]\-:])/i.test(text) ||
     /[\[(](?:cam(?:rip)?|hdcam)[\])]/i.test(text);
 }
 module.exports = { cleanTitle, isCam };
