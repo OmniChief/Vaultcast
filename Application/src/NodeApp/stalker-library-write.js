@@ -297,6 +297,15 @@ module.exports = function libraryWriter(decode) {
     return m;
   }
   const compatible = (a, b) => ['imdb_id', 'tmdb_id'].every((key) => !a[key] || !b[key] || a[key] === b[key]);
+  // Keep provider playback and matching evidence. Descriptive metadata is
+  // populated from TMDB after import, when a verified ID is available.
+  function compactMetadata(m) {
+    const fields = ['name','o_name','providerTitle','year','imdb_id','tmdb_id','quality','cam',
+      'languages','languageEvidence','audienceLanguages','subtitleLanguages','genres','poster',
+      'category','kind','playable','id','feed','connection'];
+    return { ...Object.fromEntries(fields.filter(field => m[field] !== undefined).map(field => [field, m[field]])),
+      catalogueCompact: 1 };
+  }
   async function identity(pool, m, kind, previous) {
     let candidates = new Map();
     for (const field of ['imdb_id', 'tmdb_id']) {
@@ -411,6 +420,12 @@ module.exports = function libraryWriter(decode) {
       m.cam = !!m.cam || !!previous.cam;
       // Preserve IDs and lookup progress obtained independently of the provider.
       if (!m.tmdb_id && previous.tmdb_id) m.tmdb_id = previous.tmdb_id;
+      if (previous.tmdbDetailsChecked && previous.tmdb_id && String(previous.tmdb_id) === String(m.tmdb_id)) {
+        m.tmdbDetailsChecked = 1;
+        for (const field of ['description','genres','actors','director'])
+          if (previous[field]?.length) m[field] = previous[field];
+        if (previous.genres?.length) sets.genres = previous.genres;
+      }
       if (previous.tmdbArtworkChecked && previous.tmdb_id && String(previous.tmdb_id) === String(m.tmdb_id)) {
         m.tmdbArtworkChecked = 1;
         if (previous.poster) m.poster = previous.poster;
@@ -474,7 +489,7 @@ module.exports = function libraryWriter(decode) {
     const pending = new Map();
     const ids = [...new Set(entries.map(entry => entry.tmdb_id).filter(Boolean))];
     const fresh = [];
-    const cacheKey = id => 'stalker-tmdb-title-v3:' + kind + ':' + id;
+    const cacheKey = id => 'stalker-tmdb-title-v4:' + kind + ':' + id;
     // Read cached metadata in one query per batch, shared across feeds.
     const saved = ids.length ? await documents(pool, ids.map(cacheKey)) : {};
     for (const id of ids) {
@@ -485,7 +500,7 @@ module.exports = function libraryWriter(decode) {
     async function resolve(id) {
       const url = new URL('https://api.themoviedb.org/3/' + (kind === 'series' ? 'tv' : 'movie') + '/' + id);
       url.searchParams.set('language', 'en-GB');
-      url.searchParams.set('append_to_response', 'images');
+      url.searchParams.set('append_to_response', 'images,credits');
       url.searchParams.set('include_image_language', 'en,null');
       if (!bearer) url.searchParams.set('api_key', key);
       const response = await fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {}, signal: AbortSignal.timeout(6000) });
@@ -495,7 +510,11 @@ module.exports = function libraryWriter(decode) {
       if (!title) return null;
       const date = kind === 'series' ? data.first_air_date : data.release_date;
       const releaseDate = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && !String(date).startsWith('0000') ? date : null;
-      return { title, releaseDate, poster: englishPoster(data), original: data.original_title || data.original_name || '', expires: now() + 2592000 };
+      return { title, releaseDate, poster: englishPoster(data), original: data.original_title || data.original_name || '',
+        description: take(data.overview || '', 5000), genres: englishGenres(names(data.genres || [])),
+        actors: take((data.credits?.cast || []).slice(0, 15).map(person => text(person.name)).filter(Boolean).join(', '), 3000),
+        director: take((data.credits?.crew || []).filter(person => person.job === 'Director').map(person => text(person.name)).filter(Boolean).join(', '), 3000),
+        expires: now() + 2592000 };
     }
     for (let i = 0; i < fresh.length; i += 4) {
       const results = await Promise.all(fresh.slice(i, i + 4).map(async id => {
@@ -613,6 +632,10 @@ module.exports = function libraryWriter(decode) {
           delete entry.tmdbSearchRetryAfter;
           await q(connection, 'UPDATE vaultcast_stalker_library SET tmdb_id=?,payload=? WHERE id=?',
             [id, JSON.stringify(entry), row.id]);
+          // A different provider may already have resolved this TMDB title.
+          // Keep the current catalogue ID and attach all matching offers to it.
+          const catalogueId = await identity(connection, entry, row.kind, { catalogue_id: row.id });
+          await aggregate(connection, catalogueId);
         } else {
           entry.tmdbSearchRetryAfter = retry;
           await q(connection, 'UPDATE vaultcast_stalker_library SET payload=? WHERE id=?',
@@ -628,7 +651,7 @@ module.exports = function libraryWriter(decode) {
     const settings = await doc(pool, 'settings');
     if (!String(settings.posters?.tmdb_api_key || '').trim()) return 0;
     const rows = await q(pool,
-      "SELECT id,kind,tmdb_id,payload FROM vaultcast_stalker_library WHERE tmdb_id<>'' AND kind IN ('vod','series') AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleResolved')),'')<>'1' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbDateChecked')),'')<>'1' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbArtworkChecked')),'')<>'1') AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleRetryAfter')) AS UNSIGNED),0)<=? ORDER BY id LIMIT 40",
+      "SELECT id,kind,tmdb_id,payload FROM vaultcast_stalker_library WHERE tmdb_id<>'' AND kind IN ('vod','series') AND (COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleResolved')),'')<>'1' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbDateChecked')),'')<>'1' OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbArtworkChecked')),'')<>'1' OR (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.catalogueCompact'))='1' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbDetailsChecked')),'')<>'1')) AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.tmdbTitleRetryAfter')) AS UNSIGNED),0)<=? ORDER BY id LIMIT 40",
       [now()]);
     for (const kind of ['vod','series']) {
       const batch = rows.filter(row => row.kind === kind).map(row => ({...row, entry: {...parse(row.payload), tmdb_id: String(row.tmdb_id)}}));
@@ -640,7 +663,8 @@ module.exports = function libraryWriter(decode) {
           const current = (await q(connection, 'SELECT title,payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
           if (!current || String(current.tmdb_id) !== String(row.tmdb_id)) return;
           const entry = parse(current.payload);
-          if (entry.tmdbTitleResolved && entry.tmdbDateChecked && entry.tmdbArtworkChecked) return;
+          if (entry.tmdbTitleResolved && entry.tmdbDateChecked && entry.tmdbArtworkChecked &&
+              (!entry.catalogueCompact || entry.tmdbDetailsChecked)) return;
           if (!match?.title) {
             // Failed IDs should not block the rest of the catalogue.
             entry.tmdbTitleRetryAfter = now() + 900;
@@ -655,6 +679,11 @@ module.exports = function libraryWriter(decode) {
           entry.tmdbTitleResolved = 1;
           entry.tmdbDateChecked = 1;
           entry.tmdbArtworkChecked = 1;
+          if (entry.catalogueCompact) {
+            entry.tmdbDetailsChecked = 1;
+            for (const field of ['description','genres','actors','director'])
+              if (match[field]?.length) entry[field] = match[field];
+          }
           if (match.poster) {
             if (entry.poster && entry.poster !== match.poster && !entry.providerPoster) entry.providerPoster = entry.poster;
             entry.poster = match.poster;
@@ -664,6 +693,11 @@ module.exports = function libraryWriter(decode) {
           if (match.original) entry.o_name = match.original;
           await q(connection, 'UPDATE vaultcast_stalker_library SET title=?,release_date=COALESCE(?,release_date),payload=? WHERE id=?',
             [take(entry.name, 500), match.releaseDate || null, JSON.stringify(entry), row.id]);
+          if (entry.catalogueCompact && match.genres?.length) {
+            await q(connection, "DELETE FROM vaultcast_stalker_facets WHERE catalogue_id=? AND facet='genres'", [row.id]);
+            await q(connection, 'INSERT IGNORE INTO vaultcast_stalker_facets(catalogue_id,facet,value) VALUES ' +
+              match.genres.map(() => '(?,?,?)').join(','), match.genres.flatMap(value => [row.id, 'genres', value]));
+          }
           if (current.year) await q(connection,
             'INSERT IGNORE INTO vaultcast_stalker_aliases(catalogue_id,title_key,year) VALUES(?,?,?)',
             [row.id, sha(title(entry.name)), current.year]);
@@ -672,9 +706,71 @@ module.exports = function libraryWriter(decode) {
     }
     return rows.length;
   }
+  // Insert genuinely new, unambiguous titles in sets. Existing identities and
+  // collisions go through identity() and aggregate() as before.
+  async function publishNew(pool, feed, kind, generation, records, previous, config, seen) {
+    if (records.every(({ row }) => previous.has(String(row.id)))) return new Set();
+    const owners = new Map(), blocked = new Set();
+    const candidates = [];
+    for (const record of records) {
+      const { row, m } = record;
+      const aliases = m.year ? unique([sha(title(m.o_name ?? m.name)), sha(title(m.name))]) : [];
+      const tokens = [m.imdb_id && 'i:' + m.imdb_id, m.tmdb_id && 't:' + m.tmdb_id,
+        ...aliases.map(key => 'a:' + key + ':' + m.year)].filter(Boolean);
+      record.aliases = aliases;
+      record.tokens = tokens;
+      for (const token of tokens) {
+        if (owners.has(token)) { blocked.add(record); blocked.add(owners.get(token)); }
+        else owners.set(token, record);
+      }
+      if (previous.has(String(row.id))) blocked.add(record);
+      candidates.push(record);
+    }
+    const lookup = (prefix) => [...owners.keys()].filter(token => token.startsWith(prefix)).map(token => token.slice(2));
+    for (const [prefix, field] of [['i:', 'imdb_id'], ['t:', 'tmdb_id']]) {
+      const values = lookup(prefix);
+      if (!values.length) continue;
+      const matches = await q(pool, 'SELECT ' + field + ' FROM vaultcast_stalker_library WHERE kind=? AND ' + field +
+        ' IN (' + values.map(() => '?').join(',') + ')', [kind, ...values]);
+      for (const match of matches) blocked.add(owners.get(prefix + match[field]));
+    }
+    const aliasKeys = unique(candidates.flatMap(record => record.aliases));
+    if (aliasKeys.length) {
+      const matches = await q(pool, 'SELECT a.title_key,a.year FROM vaultcast_stalker_aliases a JOIN vaultcast_stalker_library c ON c.id=a.catalogue_id ' +
+        'WHERE c.kind=? AND a.title_key IN (' + aliasKeys.map(() => '?').join(',') + ')', [kind, ...aliasKeys]);
+      for (const match of matches) blocked.add(owners.get('a:' + match.title_key + ':' + match.year));
+    }
+    const fresh = candidates.filter(record => !blocked.has(record));
+    if (!fresh.length) return new Set();
+    const titles = [], aliases = [], offers = [], facets = [], inserted = new Set();
+    for (const record of fresh) {
+      const { row, m } = record, id = randomBytes(16).toString('hex');
+      const payload = JSON.stringify(m);
+      const playback = JSON.stringify({ cmd: row.cmd == null || typeof row.cmd === 'object' ? '' : String(row.cmd),
+        series: String(row.series_number ?? ''), metadata: m });
+      titles.push([id, kind, take(m.name, 500), sha(title(m.o_name ?? m.name)), m.year, m.imdb_id, m.tmdb_id, payload]);
+      offers.push([feed.id, kind, String(row.id), id, config, generation, seen, payload, playback]);
+      for (const key of record.aliases) aliases.push([id, key, m.year]);
+      for (const field of ['languages','audienceLanguages','subtitleLanguages','genres'])
+        for (const value of unique(field === 'genres' ? englishGenres(m[field] ?? []) : (m[field] ?? [])))
+          facets.push([id, field, value]);
+      inserted.add(String(row.id));
+    }
+    const insert = async (sql, values, width) => {
+      for (let i = 0; i < values.length; i += 100) {
+        const batch = values.slice(i, i + 100);
+        await q(pool, sql + batch.map(() => '(' + Array(width).fill('?').join(',') + ')').join(','), batch.flat());
+      }
+    };
+    await insert('INSERT INTO vaultcast_stalker_library(id,kind,title,title_key,year,imdb_id,tmdb_id,payload,available) VALUES ',
+      titles.map(row => [...row, 1]), 9);
+    await insert('INSERT INTO vaultcast_stalker_offers(feed_id,kind,item_id,catalogue_id,config,generation,last_seen,payload,playback) VALUES ', offers, 9);
+    await insert('INSERT INTO vaultcast_stalker_aliases(catalogue_id,title_key,year) VALUES ', aliases, 3);
+    await insert('INSERT INTO vaultcast_stalker_facets(catalogue_id,facet,value) VALUES ', facets, 3);
+    return inserted;
+  }
   async function publish(pool, feed, kind, generation, rows) {
     if (!rows.length) return;
-    const entries = rows.map(stored => metadata(feed, parse(stored.payload), kind, stored.category));
     const changed = new Set(), unchanged = [];
     const originals = await q(
       pool,
@@ -685,8 +781,15 @@ module.exports = function libraryWriter(decode) {
     );
     const previous = new Map(originals.map((row) => [String(row.item_id), row]));
     const config = configHash(feed), seen = now();
+    const records = rows.map(stored => {
+      const row = parse(stored.payload), old = previous.get(String(row.id));
+      const m = metadata(feed, row, kind, stored.category);
+      return { row, m: !old || parse(old.payload).catalogueCompact ? compactMetadata(m) : m };
+    });
+    const inserted = await publishNew(pool, feed, kind, generation, records, previous, config, seen);
     for (const [index, stored] of rows.entries()) {
-      const row = parse(stored.payload), m = entries[index];
+      const { row, m } = records[index];
+      if (inserted.has(String(row.id))) continue;
       const old = previous.get(String(row.id));
       const key = sha(title(m.o_name ?? m.name)),
         oldMetadata = old ? parse(old.payload) : {};
