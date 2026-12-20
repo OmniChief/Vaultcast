@@ -521,12 +521,11 @@ module.exports = function libraryWriter(decode) {
   }
   // Repair older provider-prefixed titles in bounded batches. Keep matching IDs
   // intact and queue TMDB resolution for affected titles with a known ID.
-  async function cleanExistingTitles(pool) {
-    const checkpoint = 'stalker-clean-titles-v1';
+  async function cleanTitleBatch(pool, checkpoint, filter = '') {
     const cursor = await doc(pool, checkpoint, { id: '', complete: false });
     if (cursor.complete) return 0;
     const rows = await q(pool,
-      "SELECT id,title FROM vaultcast_stalker_library WHERE id>? AND kind IN ('vod','series') ORDER BY id LIMIT 5000",
+      "SELECT id,title FROM vaultcast_stalker_library WHERE id>? AND kind IN ('vod','series') " + filter + ' ORDER BY id LIMIT 5000',
       [cursor.id || '']);
     for (const row of rows) {
       if (cleanTitle(row.title) === row.title) continue;
@@ -540,6 +539,7 @@ module.exports = function libraryWriter(decode) {
         entry.cam = !!entry.cam || isCam(current.title) || isCam(entry.providerTitle);
         if (!entry.providerTitle) entry.providerTitle = current.title;
         entry.name = name;
+        delete entry.tmdbSearchRetryAfter;
         if (current.tmdb_id) {
           delete entry.tmdbTitleResolved;
           delete entry.tmdbTitleRetryAfter;
@@ -553,6 +553,11 @@ module.exports = function libraryWriter(decode) {
     }
     await save(pool, checkpoint, { id: rows.length < 5000 ? '' : rows.at(-1).id, complete: rows.length < 5000 });
     return rows.length;
+  }
+  async function cleanExistingTitles(pool) {
+    const repaired = await cleanTitleBatch(pool, 'stalker-clean-titles-disney-v2',
+      "AND (title LIKE '%D+%' OR title LIKE '%Disney+%')");
+    return repaired + await cleanTitleBatch(pool, 'stalker-clean-titles-v1');
   }
   // Search only titles without an ID. Require an exact normalized name and,
   // when known, the release year. Ambiguous results retain the provider title.
