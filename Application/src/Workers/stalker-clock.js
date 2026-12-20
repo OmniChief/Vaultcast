@@ -5,7 +5,8 @@ const { join } = require('path');
 const { locksAvailable } = require('./file-lock');
 const { jobLock } = require('./stalker-download');
 const { now } = require('../NodeApp/account-data');
-const { doc, q, enabled } = require('../NodeApp/stalker-store');
+const { doc, save, q, enabled } = require('../NodeApp/stalker-store');
+const enrichment = require('../NodeApp/stalker-enrichment');
 
 module.exports = function startStalkerWorkers(root, db) {
   const runtime = join(root, 'data/runtime'),
@@ -33,6 +34,11 @@ module.exports = function startStalkerWorkers(root, db) {
     trendingRunning = false,
     nextTitles = 0,
     titlesRunning = false,
+    enrichmentEnabled = true,
+    enrichmentLoaded = false,
+    titleController,
+    progressRunning = false,
+    nextProgress = 0,
     nextCatalogueCheck = 0,
     cataloguePending = false,
     first = 0,
@@ -109,16 +115,43 @@ module.exports = function startStalkerWorkers(root, db) {
         ).catch(() => true);
       }
       const catalogueBusy = !!recentActivity || cataloguePending;
-      if (!titlesRunning && !catalogueBusy && Date.now() >= nextTitles) {
+      if (!enrichmentLoaded) {
+        enrichmentEnabled = (await guarded.run(pool => doc(pool, enrichment.controlKey))).enabled !== false;
+        enrichmentLoaded = true;
+      }
+      if (enrichmentEnabled && !catalogueBusy && !progressRunning && Date.now() >= nextProgress) {
+        nextProgress = Date.now() + 6000;
+        progressRunning = true;
+        void guarded.run(pool => enrichment.scanProgress(pool)).catch(() => {})
+          .finally(() => { progressRunning = false; });
+      }
+      if (enrichmentEnabled && !titlesRunning && !catalogueBusy && Date.now() >= nextTitles) {
         nextTitles = Date.now() + 60000;
         titlesRunning = true;
+        titleController = new AbortController();
+        const signal = titleController.signal;
         void guarded.run(async pool => {
-          const library = require('../NodeApp/stalker-library-write')(db.services().decode);
-          const cleaned = await library.cleanExistingTitles(pool);
-          const matched = await library.matchMissingTmdb(pool);
-          const count = await library.refreshTitles(pool);
-          if (!count && !cleaned && !matched) nextTitles = Date.now() + 900000;
-        }).catch(() => {}).finally(() => { titlesRunning = false; });
+          const previous = await doc(pool, enrichment.activityKey);
+          const activity = { ...previous, state: 'running', started: now() };
+          await save(pool, enrichment.activityKey, activity);
+          let changed = false;
+          try {
+            signal.throwIfAborted();
+            const library = require('../NodeApp/stalker-library-write')(db.services().decode);
+            const cleaned = await library.cleanExistingTitles(pool);
+            const matched = await library.matchMissingTmdb(pool, signal);
+            const count = await library.refreshTitles(pool, signal);
+            changed = !!(count || cleaned || matched);
+            if (!changed) nextTitles = Date.now() + 900000;
+            activity.state = 'idle';
+          } catch (error) {
+            activity.state = signal.aborted ? 'stopped' : 'error';
+          } finally {
+            activity.finished = now();
+            activity.revision = Number(previous.revision || 0) + (changed ? 1 : 0);
+            await save(pool, enrichment.activityKey, activity);
+          }
+        }).catch(() => {}).finally(() => { titlesRunning = false; titleController = null; });
       }
       // Refresh shared rankings independently of viewer requests and catalogue scans.
       if (!trendingRunning && !catalogueBusy && Date.now() >= nextTrending) {
@@ -232,6 +265,17 @@ module.exports = function startStalkerWorkers(root, db) {
     async catalogueControl(body) {
       operations++;
       try {
+        if (['enrichment_start', 'enrichment_stop'].includes(body.operation)) {
+          const enable = body.operation === 'enrichment_start';
+          await guarded.run(pool => save(pool, enrichment.controlKey, { enabled: enable, changed: now() }));
+          enrichmentEnabled = enable;
+          enrichmentLoaded = true;
+          nextTitles = 0;
+          nextProgress = 0;
+          if (!enable) titleController?.abort();
+          else void tick();
+          return { ok: true };
+        }
         const result = await ensure().catalogue.control(body);
         for (const worker of workers) worker.next = 0;
         void tick();

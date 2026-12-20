@@ -543,7 +543,9 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
             status: expired(feed.id) ? 'expired' : 'scan_required' });
         }
       }
-      return response.json({ ok: true, sources, reset: docs[resetKey] ?? { state: 'idle' }, worker });
+      const enrichment = enabled(request.query.enrichment)
+        ? await require('./stalker-enrichment').status(pool) : undefined;
+      return response.json({ ok: true, sources, reset: docs[resetKey] ?? { state: 'idle' }, worker, enrichment });
     }, true);
   // Server-rendered TV pages delegate only the exact selection in a single-use local ticket.
   app.get(prefix + '/compat/stalker/:ticket', async (request, response) => {

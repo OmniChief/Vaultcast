@@ -7366,6 +7366,44 @@ try {
   function stalkerCatalogueSettings(host,connections){
     var message=h('p',{className:'muted',role:'status'}),rows=h('div',{className:'stack'}),feed=h('select',{'aria-label':'Catalogue connection'},[h('option',{value:'',text:'All enabled connections'})].concat(connections.filter(function(c){return c.enabled;}).map(function(c){return h('option',{value:c.id,text:c.name});}))),kind=h('select',{'aria-label':'Catalogue type'},[['all','Live TV, Movies & Series'],['live','Live TV'],['vod','Movies'],['series','Series']].map(function(row){return h('option',{value:row[0],text:row[1]});}));
     var card=h('section',{className:'settings-card stack'},[h('h3',{text:'Shared provider catalogue'}),h('p',{text:'Start an import to save the provider catalogue for everyone. Browsing uses the saved data. Expired connections stop offering playback. Imports continue after this page closes.'}),h('div',{className:'row-actions'},[feed,kind]),message,rows]);host.appendChild(card);var timer=null;
+    var enrichmentRows=h('div',{className:'stack'}),enrichmentMessage=h('p',{className:'muted',role:'status'});
+    var startEnrichment=h('button',{className:'btn primary',type:'button',text:'Start / resume enrichment'});
+    var stopEnrichment=h('button',{className:'btn',type:'button',text:'Stop enrichment'});
+    var enrichmentCard=h('section',{className:'settings-card stack'},[
+      h('h3',{text:'TMDB metadata enrichment'}),enrichmentMessage,enrichmentRows,
+      h('div',{className:'row-actions'},[startEnrichment,stopEnrichment])
+    ]);
+    card.appendChild(enrichmentCard);
+    function renderEnrichment(data){
+      if(!data){enrichmentMessage.textContent='Enrichment status is unavailable.';return;}
+      var labels={stopped:'Stopped',unconfigured:'TMDB key required in Settings → Posters',
+        waiting:'Waiting for catalogue import',running:'Enriching',idle:'Idle / waiting for next batch',error:'Last batch failed; retry scheduled'};
+      var activity=data.activity||{},progress=data.progress||{};
+      var last=activity.finished?' · Last batch '+new Date(activity.finished*1000).toLocaleString():'';
+      enrichmentMessage.textContent=(labels[data.state]||data.state)+last;
+      startEnrichment.disabled=!data.configured||data.state==='running';
+      stopEnrichment.disabled=!data.enabled;
+      enrichmentRows.replaceChildren();
+      if(!progress.generation){enrichmentRows.appendChild(h('p',{className:'muted',text:'Progress will be calculated after catalogue imports finish.'}));return;}
+      [['Movies',progress.movies],['Series',progress.series]].forEach(function(pair){
+        var c=pair[1]||{},line=h('div',{className:'stack'},[
+          h('strong',{text:pair[0]+' · '+(c.enriched||0).toLocaleString()+' / '+(c.total||0).toLocaleString()+' enriched'}),
+          h('p',{className:'muted',text:(c.pending||0).toLocaleString()+' pending · '+(c.retry||0).toLocaleString()+' awaiting retry · '+(c.noMatch||0).toLocaleString()+' unmatched'})
+        ]);
+        if(c.total)line.appendChild(h('progress',{max:c.total,value:c.enriched||0,'aria-label':pair[0]+' enrichment'}));
+        enrichmentRows.appendChild(line);
+      });
+      enrichmentRows.appendChild(h('p',{className:'muted',text:(progress.complete?'Progress snapshot':'Calculating progress')+' · '+new Date(progress.updated*1000).toLocaleString()}));
+    }
+    function controlEnrichment(operation){
+      startEnrichment.disabled=stopEnrichment.disabled=true;
+      enrichmentMessage.textContent='Updating enrichment worker…';
+      stalkerPost('stalker_catalogue_control',{operation:operation}).then(status).catch(function(error){
+        enrichmentMessage.textContent=error.message;status();
+      });
+    }
+    startEnrichment.onclick=function(){controlEnrichment('enrichment_start');};
+    stopEnrichment.onclick=function(){controlEnrichment('enrichment_stop');};
     var autoEnglish=h('button',{className:'btn primary',type:'button',text:'Auto-select English folders'});
     card.insertBefore(autoEnglish,message);
     card.insertBefore(h('p',{className:'muted',text:'Automatically select English-labelled Movies and Series folders across enabled connections. Unrecognised and multilingual labels remain available for review.'}),message);
@@ -7377,6 +7415,7 @@ try {
     };
     function render(result){
       if(!card.isConnected)return;
+      renderEnrichment(result.enrichment);
       rows.replaceChildren();
       if(result.reset&&result.reset.state==='purging'){
         resetProgress.textContent='Deleting old catalogue · stage '+((result.reset.table||0)+1)+' of 7';
@@ -7412,9 +7451,10 @@ try {
       });
       message.textContent=sources.length?(result.worker?'Import workflow · 1 Discover folders → 2 Fetch pages → 3 Save catalogue → 4 Background TMDB enrichment':'Saved catalogues remain available to every user.'):'No shared load has been started. Choose the connections and content to load.';
       clearTimeout(timer);
-      if((result.reset&&result.reset.state==='purging')||sources.some(function(source){return ['queued','running','partial','waiting'].includes(source.status);}))timer=setTimeout(status,3000);
+      var importing=(result.reset&&result.reset.state==='purging')||sources.some(function(source){return ['queued','running','partial','waiting'].includes(source.status);});
+      timer=setTimeout(status,importing?3000:15000);
     }
-    function status(){if(!card.isConnected)return;liveApi('stalker_catalogue_status','summary=1').then(render).catch(function(error){if(card.isConnected)message.textContent=error.message;});}
+    function status(){if(!card.isConnected)return;clearTimeout(timer);liveApi('stalker_catalogue_status','summary=1&enrichment=1').then(render).catch(function(error){if(card.isConnected){message.textContent=error.message;timer=setTimeout(status,15000);}});}
     var resetButton=h('button',{className:'btn danger',text:'Reset & rebuild Stalker catalogue (initial setup)'});
     var resetProgress=h('p',{className:'muted',role:'status'});
     card.appendChild(resetButton);

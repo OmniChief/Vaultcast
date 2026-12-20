@@ -481,7 +481,7 @@ module.exports = function libraryWriter(decode) {
       );
     }
   }
-  async function resolveTitles(pool, kind, entries) {
+  async function resolveTitles(pool, kind, entries, signal) {
     const settings = await doc(pool, 'settings');
     const key = String(settings.posters?.tmdb_api_key || '').trim();
     if (!key) return new Map();
@@ -503,7 +503,9 @@ module.exports = function libraryWriter(decode) {
       url.searchParams.set('append_to_response', 'images,credits');
       url.searchParams.set('include_image_language', 'en,null');
       if (!bearer) url.searchParams.set('api_key', key);
-      const response = await fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {}, signal: AbortSignal.timeout(6000) });
+      const timeout = AbortSignal.timeout(6000);
+      const response = await fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {},
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       if (!response.ok) return null;
       const data = await response.json();
       const title = take(data.title || data.name, 500);
@@ -517,9 +519,11 @@ module.exports = function libraryWriter(decode) {
         expires: now() + 2592000 };
     }
     for (let i = 0; i < fresh.length; i += 4) {
+      signal?.throwIfAborted();
       const results = await Promise.all(fresh.slice(i, i + 4).map(async id => {
         try { return [id, await resolve(id)]; } catch { return [id, null]; }
       }));
+      signal?.throwIfAborted();
       const writes = results.filter(([, value]) => value);
       if (writes.length) {
         await q(pool, 'INSERT INTO vaultcast_documents(name,payload) VALUES ' +
@@ -580,7 +584,7 @@ module.exports = function libraryWriter(decode) {
   }
   // Search only titles without an ID. Require an exact normalized name and,
   // when known, the release year. Ambiguous results retain the provider title.
-  async function matchMissingTmdb(pool) {
+  async function matchMissingTmdb(pool, signal) {
     const settings = await doc(pool, 'settings');
     const key = String(settings.posters?.tmdb_api_key || '').trim();
     if (!key) return 0;
@@ -601,8 +605,9 @@ module.exports = function libraryWriter(decode) {
       const candidates = new Map();
       for (let page = 1; page <= 2; page++) {
         url.searchParams.set('page', String(page));
+        const timeout = AbortSignal.timeout(8000);
         const response = await fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {},
-          signal: AbortSignal.timeout(8000) });
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
         if (!response.ok) throw new Error('TMDB search unavailable');
         const data = await response.json();
         if (data.total_pages > 2) return null;
@@ -617,9 +622,11 @@ module.exports = function libraryWriter(decode) {
       return candidates.size === 1 ? String(candidates.keys().next().value) : null;
     }
     for (const row of rows) {
-      let id = null, retry = now() + 7 * 86400;
+      signal?.throwIfAborted();
+      let id = null, outcome = 'no_match', retry = now() + 7 * 86400;
       try { id = await search(row); }
-      catch { retry = now() + 3600; }
+      catch { outcome = 'request_error'; retry = now() + 3600; }
+      signal?.throwIfAborted();
       await transaction(pool, async connection => {
         const current = (await q(connection,
           'SELECT tmdb_id,title,payload FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
@@ -630,6 +637,7 @@ module.exports = function libraryWriter(decode) {
           delete entry.tmdbTitleResolved;
           delete entry.tmdbTitleRetryAfter;
           delete entry.tmdbSearchRetryAfter;
+          delete entry.tmdbMatchOutcome;
           await q(connection, 'UPDATE vaultcast_stalker_library SET tmdb_id=?,payload=? WHERE id=?',
             [id, JSON.stringify(entry), row.id]);
           // A different provider may already have resolved this TMDB title.
@@ -638,6 +646,7 @@ module.exports = function libraryWriter(decode) {
           await aggregate(connection, catalogueId);
         } else {
           entry.tmdbSearchRetryAfter = retry;
+          entry.tmdbMatchOutcome = outcome;
           await q(connection, 'UPDATE vaultcast_stalker_library SET payload=? WHERE id=?',
             [JSON.stringify(entry), row.id]);
         }
@@ -647,7 +656,7 @@ module.exports = function libraryWriter(decode) {
   }
   // Resolve titles outside the catalogue import transaction so provider
   // requests cannot hold database locks while an administrator controls jobs.
-  async function refreshTitles(pool) {
+  async function refreshTitles(pool, signal) {
     const settings = await doc(pool, 'settings');
     if (!String(settings.posters?.tmdb_api_key || '').trim()) return 0;
     const rows = await q(pool,
@@ -656,8 +665,10 @@ module.exports = function libraryWriter(decode) {
     for (const kind of ['vod','series']) {
       const batch = rows.filter(row => row.kind === kind).map(row => ({...row, entry: {...parse(row.payload), tmdb_id: String(row.tmdb_id)}}));
       if (!batch.length) continue;
-      const matches = await resolveTitles(pool, kind, batch.map(row => row.entry));
+      signal?.throwIfAborted();
+      const matches = await resolveTitles(pool, kind, batch.map(row => row.entry), signal);
       for (const row of batch) {
+        signal?.throwIfAborted();
         const match = matches.get(String(row.tmdb_id));
         await transaction(pool, async connection => {
           const current = (await q(connection, 'SELECT title,payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
@@ -690,6 +701,7 @@ module.exports = function libraryWriter(decode) {
           }
           entry.release_date = match.releaseDate || null;
           delete entry.tmdbTitleRetryAfter;
+          delete entry.tmdbMatchOutcome;
           if (match.original) entry.o_name = match.original;
           await q(connection, 'UPDATE vaultcast_stalker_library SET title=?,release_date=COALESCE(?,release_date),payload=? WHERE id=?',
             [take(entry.name, 500), match.releaseDate || null, JSON.stringify(entry), row.id]);
