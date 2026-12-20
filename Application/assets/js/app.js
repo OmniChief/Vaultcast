@@ -7101,6 +7101,7 @@ try {
         if(!current()||token!==generation)return;
         if(!result.ok)throw new Error(result.error||'Could not load episodes.');
         loadedEpisodes=loadedEpisodes.concat(result.items||[]);
+        if(state.view==='library-content'&&result.hasMore&&(result.items||[]).length&&page<10000){load(parent,page+1,trail,true);return;}
         renderEpisodes(trail,page,result.hasMore,parent);
       }).catch(function(error){if(current()&&token===generation)episodes.replaceChildren(h('p',{className:'bad',text:error.message}));});
     }
