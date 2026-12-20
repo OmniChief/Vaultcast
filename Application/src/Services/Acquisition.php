@@ -1629,11 +1629,17 @@ class Acquisition {
                 Store::set('acquire_queue', $q);
                 continue;
             }
-            // The Node catalogue worker checks Stalker first. If Node is down,
-            // allow RSS after a grace period so requests can still make progress.
-            if (!empty($entry['show']) && isset($entry['season'], $entry['episode']) && empty($entry['provider_checked'])) {
-                $created = strtotime((string)($entry['created_at'] ?? '')) ?: time();
-                if (time() - $created < 180) continue;
+            // Give the catalogue worker time to check even older RSS retries.
+            // If Node is unavailable, release the request to RSS after a grace period.
+            if (!empty($entry['show']) && isset($entry['season'], $entry['episode']) && (int)($entry['provider_first_version'] ?? 0) !== 1) {
+                if (empty($entry['provider_first_wait_at'])) {
+                    $entry['provider_first_wait_at'] = time();
+                    $entry['message'] = 'Waiting for Stalker / streaming check';
+                    $q[$i] = $entry;
+                    Store::set('acquire_queue', $q);
+                    continue;
+                }
+                if (time() - (int)$entry['provider_first_wait_at'] < 180) continue;
                 $entry['provider_checked'] = true;
                 $entry['message'] = 'Stalker check unavailable; using RSS fallback';
                 $q[$i] = $entry;

@@ -11805,7 +11805,7 @@ try {
             var lq = r.local_queue || [];
             if (!lq.length) el.appendChild(h('p', { className:'muted', text:'Empty.' }));
             lq.forEach(function(e){
-              var stateLabels = { scheduled:'Scheduled', queued:'Waiting to search', retry_wait:'Retry scheduled', exhausted:'Not found — retries exhausted', paused:'Paused — search service unavailable', queued_local:'Waiting for Transmission', sent_transmission:'Sent to Transmission' };
+              var stateLabels = { scheduled:'Scheduled', queued:'Waiting to search', retry_wait:'Retry scheduled', exhausted:'Not found — retries exhausted', paused:'Paused — search service unavailable', queued_local:'Waiting for Transmission', sent_transmission:'Sent to Transmission', stalker_queued:'Queued from Stalker / streaming' };
               var stateText = stateLabels[e.status] || e.status || '';
               if (e.status === 'scheduled' && e.airdate) stateText += ' · airs ' + e.airdate;
               if (e.status === 'retry_wait' && e.next_attempt_at) stateText += ' · next ' + new Date(e.next_attempt_at * 1000).toLocaleString();
@@ -11813,7 +11813,8 @@ try {
               el.appendChild(h('div', { className:'tx-row' }, [
                 h('div', { style:'flex:1;min-width:0' }, [
                   h('div', { text: e.title || e.query || e.id }),
-                  h('div', { className:'muted', text: stateText + (e.show ? (' · '+e.show) : '') + (e.season!=null ? (' '+('S'+e.season+'E'+e.episode)) : '') })
+                  h('div', { className:'muted', text: stateText + (e.show ? (' · '+e.show) : '') + (e.season!=null ? (' '+('S'+e.season+'E'+e.episode)) : '') }),
+                  e.message ? h('div', { className:'muted', text:e.message }) : null
                 ]),
                 (e.status === 'cancelled' || e.status === 'removed' || e.status === 'done')
                   ? h('span', { className:'muted', text: e.status })
