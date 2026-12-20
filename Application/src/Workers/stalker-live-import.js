@@ -102,25 +102,20 @@ module.exports = function liveImporter(root, database, commit) {
     const response = await client.ordered('itv',
       { sortby: 'number', genre: folder.folder_id, search: '', fav: 0 }, number, page);
     const { rows, total } = page(response);
-    const processed = Number(folder.processed) + rows.length;
-    const advertised = total || (folder.total == null ? null : Number(folder.total));
+    const advertised = total ?? (folder.total == null ? null : Number(folder.total));
     const pageSize = Number(response.max_page_items);
-    if (advertised != null && (processed > advertised || (!rows.length && processed < advertised)))
-      throw invalid('The portal returned an incomplete Live TV folder.');
+    if (advertised != null && !rows.length && Number(folder.processed) < advertised)
+      throw new Error('The portal returned an incomplete Live TV folder.');
     if (Number(job.processed) + rows.length > maxEntries)
       throw invalid('Live TV exceeds the folder membership limit.');
-    const done = !rows.length || processed === advertised ||
-      (advertised == null && Number.isSafeInteger(pageSize) && pageSize > 0 && rows.length < pageSize);
     await commit(job, async connection => {
-      // Record headings as well as channels so repeating a page can never mark
-      // a partial lineup complete. Folder membership is part of the unique key.
-      let batch = [], bytes = 0;
+      let batch = [], bytes = 0, added = 0;
       async function flush() {
         if (!batch.length) return;
         const result = await q(connection,
           'INSERT IGNORE INTO vaultcast_stalker_staging(feed_id,kind,generation,item_id,category,payload) VALUES ' +
             batch.map(() => '(?,?,?,?,?,?)').join(','), batch.flat());
-        if (result.affectedRows !== batch.length) throw invalid('The portal repeated a Live TV page.');
+        added += result.affectedRows;
         batch = [];
         bytes = 0;
       }
@@ -133,12 +128,17 @@ module.exports = function liveImporter(root, database, commit) {
         bytes += size;
       }
       await flush();
+      // Ties in the provider's ordering can overlap adjacent pages.
+      if (rows.length && !added) throw new Error('The portal repeated a Live TV page.');
+      const processed = Number(folder.processed) + added;
+      const done = !rows.length || (advertised != null && processed >= advertised)
+        || (advertised == null && Number.isSafeInteger(pageSize) && pageSize > 0 && rows.length < pageSize);
       await q(connection,
         "UPDATE vaultcast_stalker_folders SET status=?,processed=?,total=?,next_page=next_page+1,last_success=?,failures=0,next_run=0,error='' WHERE feed_id=? AND kind=? AND generation=? AND folder_id=?",
         [done ? 'complete' : 'partial', processed, advertised, now(), ...scope(job), folder.folder_id]);
       await q(connection,
         "UPDATE vaultcast_stalker_jobs SET status='partial',processed=processed+?,next_run=0,next_page=1,error='' WHERE feed_id=? AND kind=? AND generation=?",
-        [rows.length, ...scope(job)]);
+        [added, ...scope(job)]);
     });
   }
 

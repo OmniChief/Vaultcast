@@ -53,6 +53,28 @@ module.exports = function catalogueWorker(db, root) {
   };
   let lastMaintenance = 0,
     lastFilters = 0;
+  let paginationRecovered = false;
+  async function recoverPagination() {
+    if (paginationRecovered) return;
+    await database(pool => transaction(pool, async connection => {
+      const marker = 'stalker-pagination-recovery-v1';
+      if ((await doc(connection, marker)).complete) return;
+      const messages = [
+        'The portal repeated a Live TV page.',
+        'Provider folder total changed during enumeration. Refresh this connection.',
+        'Overlapping provider folder pages; completeness is unverified.',
+      ];
+      await q(connection,
+        "UPDATE vaultcast_stalker_folders f JOIN vaultcast_stalker_jobs j ON j.feed_id=f.feed_id AND j.kind=f.kind AND j.generation=f.generation " +
+        "SET f.status='pending',f.failures=0,f.next_run=0,f.error='' WHERE j.status IN ('failed','waiting','partial') " +
+        "AND f.status IN ('failed','waiting') AND f.error IN (?,?,?)", messages);
+      await q(connection,
+        "UPDATE vaultcast_stalker_jobs SET status='queued',next_run=0,next_page=1,error='' " +
+        "WHERE status IN ('failed','waiting','partial') AND error IN (?,?,?)", messages);
+      await save(connection, marker, { complete: true, at: now() });
+    }));
+    paginationRecovered = true;
+  }
   async function commit(job, operation) {
     return database((pool) =>
       transaction(pool, async (connection) => {
@@ -186,21 +208,13 @@ module.exports = function catalogueWorker(db, root) {
         }
         const rows = result.rows;
         let total = result.total;
-        if (
-          folder.total != null &&
-          total != null &&
-          Number(folder.total) !== total &&
-          !(!rows.length && total === 0)
-        )
-          throw new Error('Provider folder total changed during enumeration. Refresh this connection.');
         total =
           !rows.length && folder.total != null
             ? Number(folder.total)
             : (total ?? (folder.total == null ? null : Number(folder.total)));
-        const processed = Number(folder.processed) + rows.length;
-        if (!rows.length && total != null && processed < total)
+        if (!rows.length && total != null && Number(folder.processed) < total)
           throw new Error('Provider stopped before the advertised folder total.');
-        if (!rows.length && processed === 0 && total !== 0)
+        if (!rows.length && Number(folder.processed) === 0 && total !== 0)
           throw new Error('Empty folder without an explicit zero total; absence is unverified.');
         await commit(job, async (connection) => {
           const [checkpoint] = await q(connection,
@@ -208,23 +222,29 @@ module.exports = function catalogueWorker(db, root) {
             [...key(job), folder.folder_id]);
           if (!checkpoint || ['complete','skipped'].includes(checkpoint.status) ||
               Number(checkpoint.next_page) !== Number(folder.next_page)) return;
-          let added = 0;
+          let added = 0, memberships = 0;
           for (let offset = 0; offset < rows.length; offset += 100) {
             const batch = rows.slice(offset, offset + 100);
-            const result = await q(
+            const previous = await q(connection,
+              'SELECT item_id FROM vaultcast_stalker_folder_items WHERE feed_id=? AND kind=? AND generation=? AND folder_id=? AND item_id IN (' +
+                batch.map(() => '?').join(',') + ')',
+              [...key(job), folder.folder_id, ...batch.map(row => String(row.id))]);
+            const seen = new Set(previous.map(row => String(row.item_id)));
+            const fresh = batch.filter(row => !seen.has(String(row.id)));
+            if (!fresh.length) continue;
+            await q(
               connection,
               'INSERT IGNORE INTO vaultcast_stalker_folder_items(feed_id,kind,generation,folder_id,item_id) VALUES ' +
-                batch.map(() => '(?,?,?,?,?)').join(','),
-              batch.flatMap((row) => [...key(job), folder.folder_id, String(row.id)]),
+                fresh.map(() => '(?,?,?,?,?)').join(','),
+              fresh.flatMap((row) => [...key(job), folder.folder_id, String(row.id)]),
             );
-            if (result.affectedRows !== batch.length)
-              throw new Error('Overlapping provider folder pages; completeness is unverified.');
+            memberships += fresh.length;
             // A title can belong to several named folders and to All. Record
             // every membership, but publish each provider ID once per scan.
             const known = await q(connection,
               'SELECT item_id FROM vaultcast_stalker_offers FORCE INDEX (PRIMARY) WHERE feed_id=? AND kind=? AND generation=? AND item_id IN (' +
-                batch.map(() => '?').join(',') + ')',
-              [...key(job), ...batch.map(row => String(row.id))]);
+              fresh.map(() => '?').join(',') + ')',
+              [...key(job), ...fresh.map(row => String(row.id))]);
             const published = new Set(known.map(row => String(row.item_id)));
             let staged = [], bytes = 0;
             const flush = async () => {
@@ -239,7 +259,7 @@ module.exports = function catalogueWorker(db, root) {
               staged = [];
               bytes = 0;
             };
-            for (const row of batch) {
+            for (const row of fresh) {
               if (published.has(String(row.id))) continue;
               const value = row.category_name ?? row.category_title ?? folder.title,
                 category =
@@ -259,10 +279,13 @@ module.exports = function catalogueWorker(db, root) {
             }
             await flush();
           }
+          if (rows.length && !memberships)
+            throw new Error('Overlapping provider folder pages; completeness is unverified.');
+          const processed = Number(folder.processed) + memberships;
           await q(
             connection,
             "UPDATE vaultcast_stalker_folders SET status=?,next_page=next_page+?,processed=?,total=?,last_success=?,error='',failures=0,next_run=0 WHERE feed_id=? AND kind=? AND generation=? AND folder_id=?",
-            [!rows.length || (total != null && processed === total) ? 'complete' : 'partial', pages, processed, total, now(), ...key(job), folder.folder_id],
+            [!rows.length || (total != null && processed >= total) ? 'complete' : 'partial', pages, processed, total, now(), ...key(job), folder.folder_id],
           );
           await q(
             connection,
@@ -476,6 +499,7 @@ module.exports = function catalogueWorker(db, root) {
     });
   }
   async function tick(signal) {
+    await recoverPagination();
     const initial = await database(async (pool) => ({
       state: await doc(pool, 'live_iptv'),
       reset: await doc(pool, 'stalker-catalogue-reset', { state: 'idle' }),
