@@ -5343,7 +5343,7 @@ try {
       items.push({ label:'Collections', active: state.view === 'collections' || state.view === 'collection', go: function(){ navigate('collections'); } });
       if (canRequestMedia()) items.push({ label:'Requests', active: state.view === 'requests', go: function(){ openRequests('discover'); } });
     } else if (mode === 'live') {
-      [['On now','now'],['Relay','relay'],['IPTV','iptv'],['Stalker','stalker'],['Xtream Codes','xtream'],['Radio','radio']].forEach(function(page){
+      [['On now','now'],['Relay','relay'],['TV guide','iptv'],['Stalker','stalker'],['Xtream Codes','xtream'],['Radio','radio']].forEach(function(page){
         items.push({label:page[0],active:(state.liveTab||'now')===page[1],go:function(){goLiveTab(page[1]);}});
       });
     } else if (mode === 'play') {
@@ -5919,7 +5919,7 @@ try {
     var options = { credentials:'same-origin', cache:'no-store' };
     var provider = ['xtream_connections','xtream_categories','xtream_browse','xtream_guide','xtream_import_status','stalker','stalker_catalogue_status',
       'stalker_update_status','stalker_offline','stalker_local_sources','stalker_vod_catalogue','stalker_vod_detail','stalker_vod_versions','stalker_browse','stalker_countries',
-      'stalker_live_matches','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel','stalker_live_fields',
+      'stalker_live_matches','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel','stalker_live_fields','stalker_unified_lineup','stalker_unified_programmes',
       'stalker_epg_fields','stalker_vod_fields','stalker_vod_probe','stalker_art'].indexOf(action) >= 0;
     var request = fetch((provider ? viewingApi + '/live/' : LIVE_API) + suffix, options);
     return request.then(function(r){
@@ -6215,8 +6215,8 @@ try {
     ]));
     var card = h('div', { className:'live-card' + (isIptv ? ' is-iptv' : ' is-relay has-poster') + (opts.compact ? ' compact' : ''), tabindex:'0', role:'button',
       'aria-label':'Watch ' + (ch.name || ('channel ' + ch.number)),
-      onClick: function(){ openLivePlayer(ch.id); },
-      onKeydown: function(e){ if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLivePlayer(ch.id); } }
+      onClick: function(){ if(ch.provider==='stalker')unifiedGuidePick([ch],ch.id);else openLivePlayer(ch.id); },
+      onKeydown: function(e){ if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if(ch.provider==='stalker')unifiedGuidePick([ch],ch.id);else openLivePlayer(ch.id); } }
     }, kids);
     return card;
   }
@@ -6469,7 +6469,7 @@ try {
     }).catch(function(error){button.disabled=false;status.textContent=error.message;});
   }
   function playStalkerItem(feed,item,button){
-    if(item.kind==='live'){state._stalkerChannelHint={id:'stalker:'+feed+':'+item.id,name:item.name,slogan:item.description||'',sources:Array.isArray(item.sources)?item.sources:[],tried:Array.isArray(item._failoverTried)?item._failoverTried:[],sequence:Array.isArray(item._channelSequence)?item._channelSequence:[],guide:item._guide||null};openLiveChannel('stalker:'+feed+':'+item.id);return;}
+    if(item.kind==='live'){state._stalkerChannelHint={id:'stalker:'+feed+':'+item.id,name:item.name,slogan:item.description||'',sources:Array.isArray(item.sources)?item.sources:[],tried:Array.isArray(item._failoverTried)?item._failoverTried:[],sequence:Array.isArray(item._channelSequence)?item._channelSequence:[],guide:item._guide||null,fromUnifiedGuide:!!item._fromUnifiedGuide};openLiveChannel('stalker:'+feed+':'+item.id);return;}
     state._stalkerVodHint={feed:feed,item:item};openLiveChannel('stalker-vod:'+feed+':'+item.id);
   }
   function liveChannelPath(id){
@@ -7159,8 +7159,8 @@ try {
       failed=false;playing=false;if(!context||!context.channels.length)return;var mine=++attempt;closePlayer();stopRadio();context.playError=false;context.simpleTried=false;status.className='muted';status.textContent=delivery==='relay'?'Connecting through NAS relay…':'Resolving DirectPlay link…';
       stalkerPost('stalker_play',Object.assign({feed:feed,kind:'live',id:channelId,delivery:delivery},liveSource&&liveSource.category&&liveSource.page?{category:liveSource.category,page:liveSource.page}:{})).then(function(result){if(!current()||mine!==attempt)return;context.sources[id]=result.source;startLivePlayer(id,player,context);status.textContent=context.guideMessage||(context.channels[0].programs.length?'':'No programme listings were supplied for this channel.');}).catch(function(error){if(current()&&mine===attempt){context.playError=true;failover(error.message);}});
     }
-    wrap.appendChild(h('div',{className:'row-actions live-channel-back'},[h('button',{className:'btn',text:'← Back to Stalker',onClick:function(){attempt++;failed=true;closePlayer();goLiveTab('stalker');}}),h('button',{className:'btn',text:'Watch channel · DirectPlay',onClick:function(){play('direct');}}),h('button',{className:'btn ghost',text:'NAS-assisted playback',onClick:function(){play('relay');}}),h('button',{className:'btn ghost',text:'Use simple player',onClick:simple}),stalkerCheckButton(feed,channelId,'live',status,function(){return liveSource;}),h('button',{className:'btn ghost',text:'Stop playback',onClick:function(){attempt++;failed=true;closePlayer();status.textContent='Playback stopped.';}}),h('button',{className:'btn ghost',text:'Refresh guide',onClick:function(){refreshGuide(true).then(function(){if(current())paintChannelInformation(context.channels[0]);}).catch(function(error){status.textContent=error.message;});}})]));
     var liveHint=state._stalkerChannelHint&&state._stalkerChannelHint.id===id?state._stalkerChannelHint:{};
+    wrap.appendChild(h('div',{className:'row-actions live-channel-back'},[h('button',{className:'btn',text:liveHint&&liveHint.fromUnifiedGuide?'← Back to TV guide':'← Back to Stalker',onClick:function(){attempt++;failed=true;closePlayer();goLiveTab(liveHint&&liveHint.fromUnifiedGuide?'iptv':'stalker');}}),h('button',{className:'btn',text:'Watch channel · DirectPlay',onClick:function(){play('direct');}}),h('button',{className:'btn ghost',text:'NAS-assisted playback',onClick:function(){play('relay');}}),h('button',{className:'btn ghost',text:'Use simple player',onClick:simple}),stalkerCheckButton(feed,channelId,'live',status,function(){return liveSource;}),h('button',{className:'btn ghost',text:'Stop playback',onClick:function(){attempt++;failed=true;closePlayer();status.textContent='Playback stopped.';}}),h('button',{className:'btn ghost',text:'Refresh guide',onClick:function(){refreshGuide(true).then(function(){if(current())paintChannelInformation(context.channels[0]);}).catch(function(error){status.textContent=error.message;});}})]));
     var liveCopies=Array.isArray(liveHint.sources)?liveHint.sources.filter(function(src){return src&&src.feed&&src.id;}):[];
     var liveSource=liveCopies.find(function(src){return String(src.feed)===String(feed)&&String(src.id)===String(channelId);});
     var tried=Array.isArray(liveHint.tried)?liveHint.tried.slice():[];
@@ -7196,7 +7196,7 @@ try {
       if(next){
         status.className='muted';status.textContent='Playback failed. Trying '+(next.quality||'another quality')+' on '+(next.connection||'another connection')+'…';
         ++attempt;closePlayer();
-        playStalkerItem(next.feed,Object.assign({},next,{sources:liveCopies,_failoverTried:tried,_channelSequence:sequence,_guide:liveHint.guide}),null);
+        playStalkerItem(next.feed,Object.assign({},next,{sources:liveCopies,_failoverTried:tried,_channelSequence:sequence,_guide:liveHint.guide,_fromUnifiedGuide:liveHint.fromUnifiedGuide}),null);
       }else{
         context.playError=true;status.className='bad';
         status.textContent=(message||'Stream unavailable')+' · All available qualities and connections were tried.';
@@ -7910,6 +7910,71 @@ try {
     return hay.indexOf(q) >= 0;
   }
   var IPTV_PAGE_SIZE=40;
+  var unifiedGuideCache={counts:null,lists:{}};
+  function unifiedServiceName(name){
+    return String(name||'').normalize('NFKC').toLowerCase()
+      .replace(/^\s*(?:uk|gb|us|usa|united kingdom|united states)\s*[:|–-]\s*/i,'')
+      .replace(/\s*\[(?:geo[- ]blocked|not 24\/7)\]/gi,' ')
+      .replace(/\b(?:2160p|1080p|720p|576p|540p|480p|4k|uhd|fhd|hd|hevc)\b/gi,' ')
+      .replace(/[^\p{L}\p{N}+]+/gu,' ').trim().replace(/\s+/g,' ');
+  }
+  function unifiedRequest(country){
+    var key=country||'',cached=key?unifiedGuideCache.lists[key]:unifiedGuideCache.counts;
+    if(cached&&Date.now()-cached.at<90000)return cached;
+    cached={at:Date.now(),items:[],counts:{},loading:true};
+    if(key)unifiedGuideCache.lists[key]=cached;else unifiedGuideCache.counts=cached;
+    function page(offset){
+      return liveApi('stalker_unified_lineup','country='+encodeURIComponent(key.toUpperCase())+'&offset='+offset).then(function(result){
+        cached.counts=result.counts||{};
+        cached.items=cached.items.concat(result.items||[]);
+        if(result.hasMore&&(result.items||[]).length)return page(offset+result.items.length);
+      });
+    }
+    page(0).catch(function(error){cached.error=error.message;}).finally(function(){
+      cached.loading=false;
+      if(state.view==='live'&&state.liveTab==='iptv'&&!state.liveChannel)paintLive();
+    });
+    return cached;
+  }
+  function paintUnifiedGuide(root,iptv){
+    var counts=unifiedRequest('');
+    if(counts.loading){root.appendChild(pendingContent());return;}
+    var countries={};
+    Object.keys(counts.counts).forEach(function(code){countries[code==='ZZ'?'':code]=counts.counts[code];});
+    iptv.forEach(function(c){var code=iptvCountryCode(c);countries[code]=(countries[code]||0)+1;});
+    if(live.pageFilter!==live.filter){
+      live.pageFilter=live.filter;live.page=0;live.country=live.filter?'__all__':null;live.category=null;
+    }
+    if(live.country==null||(live.country!=='__all__'&&!Object.prototype.hasOwnProperty.call(countries,live.country))){
+      live.country=Object.prototype.hasOwnProperty.call(countries,'GB')?'GB':Object.keys(countries).sort(function(a,b){return iptvCountryName(a).localeCompare(iptvCountryName(b));})[0]||'';
+      live.category=null;live.page=0;
+    }
+    var key=live.country==='__all__'?'__ALL__':live.country||'ZZ';
+    var saved=unifiedRequest(key);
+    if(saved.loading){root.appendChild(pendingContent());return;}
+    var selected=iptv.map(function(c){return Object.assign({},c);}),byService=new Map();
+    selected.forEach(function(c){var k=(iptvCountryCode(c)||'ZZ')+'|'+unifiedServiceName(c.name);if(!byService.has(k))byService.set(k,c);});
+    saved.items.forEach(function(s){
+      var k=s.country+'|'+unifiedServiceName(s.name),source={feed:s.feed,id:s.id,name:s.name,connection:s.connection,xmltvId:s.xmltvId};
+      var existing=byService.get(k);
+      if(existing&&existing.provider!=='stalker'){(existing._unifiedSources||(existing._unifiedSources=[])).push(source);return;}
+      if(existing){existing._unifiedSources.push(source);return;}
+      var ch={id:'stalker:'+s.feed+':'+s.id,provider:'stalker',kind:'iptv',number:s.number||'—',name:s.name,
+        country:s.country==='ZZ'?'':s.country,slogan:s.group||s.category,programs:[],_unifiedSources:[source]};
+      byService.set(k,ch);selected.push(ch);
+    });
+    if(live.filter)selected=selected.filter(liveFilterMatch);
+    if(counts.error||saved.error)root.appendChild(h('p',{className:'muted',text:'Saved Stalker guide unavailable: '+(counts.error||saved.error)}));
+    paintIptvGuideBrowser(root,selected,countries);
+  }
+  function unifiedGuidePick(channels,id){
+    var ch=channels.find(function(c){return c.id===id;});
+    if(ch&&ch.provider==='stalker'){
+      var source=ch._unifiedSources[0];
+      playStalkerItem(source.feed,{id:source.id,kind:'live',name:ch.name,sources:ch._unifiedSources,_fromUnifiedGuide:true,
+        _guide:{programs:ch.programs||[]}},null);
+    }else openLivePlayer(id);
+  }
   function iptvPageControls(total){
     var page=live.page,pages=Math.ceil(total/IPTV_PAGE_SIZE);
     if(pages<=1)return null;
@@ -7924,30 +7989,60 @@ try {
     ]);
   }
   function iptvPageGuide(channels){
+    function renderGuide(items){return guideEl(items,{onPick:function(id){unifiedGuidePick(channels,id);}});}
     function groupedGuide(){
       var groups=[['lineup','Channel lineup'],['duplicates','Duplicates and extra regions']];
-      if(!channels.some(function(c){return !!c.lineupGroup;}))return guideEl(channels);
+      if(!channels.some(function(c){return !!c.lineupGroup;}))return renderGuide(channels);
       return h('div',{className:'stack'},groups.map(function(group){
         var items=channels.filter(function(c){return (c.lineupGroup==='duplicates'?'duplicates':'lineup')===group[0];});
-        return items.length?h('section',{className:'live-section'},[h('h3',{text:group[1]}),guideEl(items)]):null;
+        return items.length?h('section',{className:'live-section'},[h('h3',{text:group[1]}),renderGuide(items)]):null;
       }));
     }
     var host=h('div',{},[groupedGuide()]);
     if(!channels.length)return host;
-    var pairs=channels.map(function(c){return {id:c.iptvId,tvgId:c.tvgId||''};});
-    var key=JSON.stringify(pairs),observer=null;
+    var pairs=channels.filter(function(c){return c.provider!=='stalker';}).map(function(c){return {id:c.iptvId,tvgId:c.tvgId||''};});
+    var stalkerPairs=[];
+    channels.forEach(function(c){
+      (c._unifiedSources||[]).forEach(function(s){stalkerPairs.push({feed:s.feed,id:s.id,name:c.name,country:c.country,xmltvId:s.xmltvId||''});});
+    });
+    stalkerPairs=stalkerPairs.slice(0,60);
+    function stalkerSchedules(){
+      var requests=[];
+      for(var i=0;i<stalkerPairs.length;i+=20){
+        requests.push(liveApi('stalker_unified_programmes','channels='+encodeURIComponent(JSON.stringify(stalkerPairs.slice(i,i+20))))
+          .catch(function(){return {programmes:{}};}));
+      }
+      return Promise.all(requests).then(function(parts){
+        var programmes={};parts.forEach(function(part){Object.assign(programmes,part.programmes||{});});
+        return {programmes:programmes};
+      });
+    }
+    var key=JSON.stringify([pairs,stalkerPairs]),observer=null;
     function loadPage(){
       if(observer){observer.disconnect();observer=null;}
       if(!host.isConnected)return;
       var cached=live.guidePages[key];
       if(!cached||Date.now()-cached.at>90000){
-        cached={at:Date.now(),promise:liveApi('iptv_programmes','channels='+encodeURIComponent(key))};
+        cached={at:Date.now(),promise:Promise.all([
+          pairs.length?liveApi('iptv_programmes','channels='+encodeURIComponent(JSON.stringify(pairs))).catch(function(){return {programmes:{}};}):Promise.resolve({programmes:{}}),
+          stalkerSchedules()
+        ])};
         live.guidePages[key]=cached;
         var keys=Object.keys(live.guidePages);if(keys.length>12)delete live.guidePages[keys[0]];
       }
-      cached.promise.then(function(j){
+      cached.promise.then(function(results){
         if(!host.isConnected)return;
-        channels.forEach(function(c){c.programs=(j.programmes||{})[c.iptvId]||[];});
+        channels.forEach(function(c){
+          var iptvEvents=c.provider==='stalker'?[]:((results[0].programmes||{})[c.iptvId]||[]);
+          if(iptvEvents.length){c.programs=iptvEvents;return;}
+          if(c._unifiedSources&&c._unifiedSources.length){
+            var events=[],seen={};
+            (c._unifiedSources||[]).forEach(function(s){((results[1].programmes||{})[s.feed+':'+s.id]||[]).forEach(function(p){
+              var key=p.startUnix+'|'+p.endUnix+'|'+p.title;if(!seen[key]){seen[key]=true;events.push(p);}
+            });});
+            c.programs=events.sort(function(a,b){return a.startUnix-b.startUnix;});
+          }else c.programs=iptvEvents;
+        });
         host.replaceChildren(groupedGuide());
       }).catch(function(){delete live.guidePages[key];});
     }
@@ -7981,9 +8076,10 @@ try {
       return iptvRegionNames?iptvRegionNames.of(code):code;
     }catch(e){return code;}
   }
-  function paintIptvGuideBrowser(root,channels){
+  function paintIptvGuideBrowser(root,channels,availableCountries){
     var countries={},groups={},order=['General','Entertainment','News','Sports','Movies','Series','Kids','Documentary','Music'];
     channels.forEach(function(c){var key=iptvCountryCode(c);(countries[key]||(countries[key]=[])).push(c);});
+    Object.keys(availableCountries||{}).forEach(function(code){if(!countries[code])countries[code]=[];});
     var countryKeys=Object.keys(countries).sort(function(a,b){
       if(a==='GB')return -1;if(b==='GB')return 1;
       if(!a)return 1;if(!b)return -1;
@@ -8023,25 +8119,25 @@ try {
         h('span',{text:label}),h('small',{text:String(count)})
       ]);
     }
-    var countrySelect=h('select',{'aria-label':'IPTV country',onChange:function(e){
+    var countrySelect=h('select',{'aria-label':'TV guide country',onChange:function(e){
       live.country=e.target.value==='__unknown__'?'':e.target.value;live.category=null;live.page=0;paintLive();
       var select=document.getElementById('iptv-country-select');if(select)select.focus({preventScroll:true});
     }},countryKeys.map(function(code){
-      return h('option',{value:code||'__unknown__',selected:live.country===code,text:iptvCountryName(code)+' · '+countries[code].length});
+      return h('option',{value:code||'__unknown__',selected:live.country===code,text:iptvCountryName(code)+' · '+(availableCountries?availableCountries[code]||countries[code].length:countries[code].length)});
     }).concat([h('option',{value:'__all__',selected:live.country==='__all__',text:'All countries · '+channels.length})]));
     countrySelect.id='iptv-country-select';
     // Use a stable value for channels whose country is unavailable.
     if(live.country==='')countrySelect.value='__unknown__';
-    var menu=h('nav',{className:'iptv-category-menu','aria-label':'IPTV categories'},[
+    var menu=h('nav',{className:'iptv-category-menu','aria-label':'TV guide categories'},[
       h('h3',{text:'Categories'})
     ].concat(keys.map(function(k){return categoryButton(k,k.slice(6),groups[k].length);})).concat([
       categoryButton('__all__','All categories',mainChannels.length)
     ]).concat(ukExtras.length?[categoryButton('__uk_extras__','Duplicates and extra regions',ukExtras.length)]:[]));
     var section=h('section',{className:'live-section',id:'live-iptv'},[
-      h('div',{className:'row-head'},[h('h2',{text:'IPTV guide'}),h('span',{className:'meta',text:channels.length+' channels · '+countryKeys.length+' countries'})]),
+      h('div',{className:'row-head'},[h('h2',{text:'Unified TV guide'}),h('span',{className:'meta',text:'IPTV + Stalker · '+countryKeys.length+' countries'})]),
       h('label',{className:'iptv-country-picker'},[h('span',{text:'Country'}),countrySelect])
     ]);
-    if(!channels.length){section.appendChild(emptyState(live.filter?'No IPTV channels match':'No IPTV channels','Manage your playlist in Live settings → IPTV.'));root.appendChild(section);return;}
+    if(!channels.length){section.appendChild(emptyState(live.filter?'No channels match':'No channels available','Manage IPTV and Stalker connections in Live settings.'));root.appendChild(section);return;}
     var cards=h('details',{className:'iptv-card-list'},[h('summary',{text:'Channel cards'})]);
     cards.addEventListener('toggle',function(){
       if(cards.open&&cards.childElementCount===1)cards.appendChild(liveIptvGrid(visible));
@@ -8084,7 +8180,7 @@ try {
         h('button', { className:'linkish', type:'button', text:'Clear filter', onClick: function(){ live.filter = ''; var b = $('#q'); if (b) b.value = ''; paintLive(); } })
       ]));
     }
-    if(tab==='iptv'){paintIptvGuideBrowser(root,iptv);tickLive();return;}
+    if(tab==='iptv'){paintUnifiedGuide(root,all.filter(function(c){return c.kind==='iptv';}));tickLive();return;}
     if(tab==='now'||tab==='relay')root.appendChild(h('section', { className:'live-section', id:'live-relay' }, [
       h('div', { className:'row-head' }, [ h('h2', { text:'Relay' }), h('span', { className:'meta', text:'PseudoTV from your library \u00b7 ' + relay.length + ' channel' + (relay.length === 1 ? '' : 's') }),tab==='now'?h('button',{className:'btn ghost row-more',text:'All Relay channels',onClick:function(){goLiveTab('relay');}}):null ]),
       relay.length ? (tab==='now'?liveStationRail(relay.map(function(c){return liveCardEl(c,{compact:true});}),'Relay channels'):h('div',{className:'live-grid'},relay.map(function(c){return liveCardEl(c);})))

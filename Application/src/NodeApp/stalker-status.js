@@ -23,7 +23,7 @@ const { provider } = require('./stalker-store');
 const diagnosticActions = ['stalker_epg_fields','stalker_live_fields','stalker_vod_fields','stalker_vod_probe'];
 const playbackActions = ['stalker_play','stalker_stream','stalker_check_media'];
 
-const browseActions = ['stalker_local_sources','stalker_vod_versions','stalker_live_matches','stalker_vod_catalogue','stalker_vod_detail','stalker_browse','stalker_countries','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel'];
+const browseActions = ['stalker_local_sources','stalker_vod_versions','stalker_live_matches','stalker_vod_catalogue','stalker_vod_detail','stalker_browse','stalker_countries','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel','stalker_unified_lineup','stalker_unified_programmes'];
 const kinds = ['live', 'vod', 'series'];
 const { savedFeeds } = require('./stalker-feeds');
 const complete = status => ['complete', 'skipped'].includes(status);
@@ -44,6 +44,17 @@ async function viewerCatalogue(
   const opts = request.query;
   const active = feeds.filter((feed) => enabled(feed.enabled));
   const fail = (status, error) => response.status(status).json({ ok: false, error });
+  if (action === 'stalker_unified_lineup' || action === 'stalker_unified_programmes') {
+    const unified = require('./stalker-unified-guide');
+    try {
+      return response.json(action === 'stalker_unified_lineup'
+        ? await unified.lineup(root, active, expired, opts)
+        : await unified.programmes(root, active, expired, opts.channels));
+    } catch (error) {
+      if (error.status === 422) return fail(422, error.message);
+      throw error;
+    }
+  }
   if (action === 'stalker_local_sources') {
     if (!libraryAllowed) return fail(403, 'Library access is required.');
     return response.json(await localSources(pool, active, String(opts.id ?? ''), expired));
