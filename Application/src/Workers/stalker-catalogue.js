@@ -41,6 +41,7 @@ function portalKey(feed) {
 module.exports = function catalogueWorker(db, root) {
   const library = libraryWriter(db.services().decode);
   const lastJob = new Map();
+  const bulkUnavailable = new Set();
   const dirtyFilters = new Set();
   // Keep MariaDB writes serialized on small NAS installations. Provider I/O
   // happens outside this queue, so it still runs across all distinct portals.
@@ -120,7 +121,7 @@ module.exports = function catalogueWorker(db, root) {
           return;
         }
         if (folder.folder_id === '') {
-          const discovered = groups(await client.call(job.kind, 'get_categories'));
+          const discovered = [...groups(await client.call(job.kind, 'get_categories'))];
           await commit(job, async (connection) => {
             const selection = await selected(connection, feed.id, job.kind);
             for (let offset = 0; offset < discovered.length; offset += 100) {
@@ -144,14 +145,30 @@ module.exports = function catalogueWorker(db, root) {
           return;
         }
         if (Number(folder.next_page) > 10000) throw new Error('Folder page safety limit reached.');
-        const result = page(
-          await client.ordered(
-            job.kind,
-            { sortby: 'name', category: folder.folder_id, search: '' },
-            Number(folder.next_page),
-            page,
-          ),
-        );
+        const params = { sortby: 'name', category: folder.folder_id, search: '' };
+        const bulkKey = configHash(feed) + '/' + job.kind;
+        let result;
+        // Some portals honour a larger page size. Only accept the response
+        // when its declared total proves this is the entire folder.
+        if (Number(folder.next_page) === 1 && !Number(folder.processed) && !bulkUnavailable.has(bulkKey)) {
+          try {
+            const response = await client.call(job.kind, 'get_ordered_list', {
+              ...params, p: 0, max_page_items: 1000,
+            });
+            const candidate = page(response);
+            if (candidate.total != null && candidate.total > 0 &&
+                candidate.total === candidate.rows.length && candidate.rows.length <= 1000) {
+              result = candidate;
+            } else {
+              bulkUnavailable.add(bulkKey);
+            }
+          } catch (error) {
+            if (client.signal?.aborted || error.retryAt || (error.authentication && !error.emptyReply)) throw error;
+            if (error.status && ![400,404,405,413,416,422,501].includes(error.status)) throw error;
+            bulkUnavailable.add(bulkKey);
+          }
+        }
+        if (!result) result = page(await client.ordered(job.kind, params, Number(folder.next_page), page));
         const rows = result.rows;
         let total = result.total;
         if (
