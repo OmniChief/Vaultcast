@@ -20,6 +20,7 @@ const {
   queue,
   selected,
   folderSelected,
+  folderLanguage,
   groups,
   page,
 } = store;
@@ -129,7 +130,7 @@ module.exports = function catalogueWorker(db, root) {
               await q(connection,
                 'INSERT IGNORE INTO vaultcast_stalker_folders(feed_id,kind,generation,folder_id,title,status) VALUES ' +
                   batch.map(() => '(?,?,?,?,?,?)').join(','),
-                batch.flatMap(([id, title]) => [...key(job), id, title, folderSelected(selection, id) ? 'pending' : 'skipped']));
+                batch.flatMap(([id, title]) => [...key(job), id, title, folderSelected(selection, id, title) ? 'pending' : 'skipped']));
             }
             await q(
               connection,
@@ -310,7 +311,7 @@ module.exports = function catalogueWorker(db, root) {
             [now(), ...scope(job)],
           );
         } else if (
-          (await selected(connection, feed.id, job.kind)).mode === 'include' ||
+          (await selected(connection, feed.id, job.kind)).mode !== 'all' ||
           (await library.reconcile(connection, job))
         ) {
           await q(
@@ -692,7 +693,7 @@ module.exports = function catalogueWorker(db, root) {
       kind = String(body.kind ?? 'all'),
       feedId = String(body.feed ?? '');
     const bad = (message) => Object.assign(new Error(message), { userError: true });
-    if (!['load', 'refresh', 'pause', 'folders', 'discover', 'reset_rebuild'].includes(operation))
+    if (!['load', 'refresh', 'pause', 'folders', 'discover', 'auto_english', 'reset_rebuild'].includes(operation))
       throw bad('Unknown catalogue operation.');
     if (!['all', 'live', 'vod', 'series'].includes(kind))
       throw bad('Choose Live TV, Movies, Series, or all.');
@@ -739,6 +740,48 @@ module.exports = function catalogueWorker(db, root) {
         }
         const chosen = feeds.filter((feed) => !feedId || feed.id === feedId);
         if (feedId && !chosen.length) throw bad('Unknown or disabled Stalker connection.');
+        if (operation === 'auto_english') {
+          const saved = { ...await doc(connection, 'stalker-catalogue-folder-selection') };
+          saved.sources = { ...saved.sources };
+          if (!feedId && kind === 'all') saved.autoEnglish = true;
+          for (const feed of chosen) for (const type of (kind === 'all' ? ['vod','series'] : [kind])) {
+            if (!['vod','series'].includes(type)) continue;
+            saved.sources[feed.id + '/' + type] = { mode: 'english', ids: [] };
+            const job = (await q(connection,
+              'SELECT config,generation,status FROM vaultcast_stalker_jobs WHERE feed_id=? AND kind=? FOR UPDATE',
+              [feed.id, type]))[0];
+            if (!job || job.config !== configHash(feed)) {
+              await queue(connection, root, feed, type, true);
+              continue;
+            }
+            const folders = await q(connection,
+              "SELECT folder_id,title,status FROM vaultcast_stalker_folders WHERE feed_id=? AND kind=? AND generation=? AND folder_id<>''",
+              [feed.id, type, job.generation]);
+            if (!folders.length) {
+              await queue(connection, root, feed, type, true);
+              continue;
+            }
+            const skip = [], resume = [];
+            for (const folder of folders) {
+              const include = folderSelected({ mode: 'english' }, folder.folder_id, folder.title);
+              if (!include && !['complete','skipped'].includes(folder.status)) skip.push(folder.folder_id);
+              if (include && ['skipped','failed'].includes(folder.status)) resume.push(folder.folder_id);
+            }
+            for (const [values, status] of [[skip,'skipped'],[resume,'pending']])
+              for (let i = 0; i < values.length; i += 100) {
+                const batch = values.slice(i, i + 100);
+                await q(connection,
+                  'UPDATE vaultcast_stalker_folders SET status=?,next_run=0,failures=0,error=\'\' WHERE feed_id=? AND kind=? AND generation=? AND folder_id IN (' +
+                    batch.map(() => '?').join(',') + ')',
+                  [status, feed.id, type, job.generation, ...batch]);
+              }
+            await q(connection,
+              "UPDATE vaultcast_stalker_jobs SET status='queued',next_run=?,error='' WHERE feed_id=? AND kind=?",
+              [now(), feed.id, type]);
+          }
+          await save(connection, 'stalker-catalogue-folder-selection', saved);
+          return;
+        }
         if (['folders', 'discover'].includes(operation)) {
           if (!feedId || !['vod', 'series'].includes(kind))
             throw bad('Choose one connection and Movies or Series.');
@@ -778,7 +821,7 @@ module.exports = function catalogueWorker(db, root) {
                   job.generation,
                   id,
                   title,
-                  folderSelected(selection, id) ? 'pending' : 'skipped',
+                  folderSelected(selection, id, title) ? 'pending' : 'skipped',
                 ],
               );
             await q(
@@ -817,7 +860,7 @@ module.exports = function catalogueWorker(db, root) {
           const previousIds = previous?.mode === 'include'
             ? Object.values(previous.ids ?? {}).filter((id) => typeof id === 'string') : [];
           const unchanged = previous && previousJob && previousJob.last_hash !== 'discovered' &&
-            (previous.mode === 'include' ? 'include' : 'all') === body.mode &&
+            (previous.mode ?? 'all') === body.mode &&
             previousIds.length === ids.length && ids.every((id) => previousIds.includes(id));
           saved.sources[feedId + '/' + kind] = { mode: body.mode, ids };
           await save(connection, 'stalker-catalogue-folder-selection', saved);

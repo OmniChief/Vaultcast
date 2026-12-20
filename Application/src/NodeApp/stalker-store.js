@@ -205,13 +205,38 @@ async function queue(pool, root, feed, kind, reset = true) {
   );
 }
 async function selected(pool, feed, kind) {
-  const entry = (await doc(pool, 'stalker-catalogue-folder-selection')).sources?.[feed + '/' + kind];
-  return entry?.mode === 'include'
+  const policy = await doc(pool, 'stalker-catalogue-folder-selection');
+  const entry = policy.sources?.[feed + '/' + kind] ?? (policy.autoEnglish ? { mode: 'english' } : null);
+  return entry?.mode === 'english'
+    ? { mode: 'english', ids: [] }
+    : entry?.mode === 'include'
     ? { mode: 'include', ids: Object.values(entry.ids ?? {}).filter((id) => typeof id === 'string') }
     : { mode: 'all', ids: [] };
 }
-const folderSelected = (selection, id) =>
-  id === '' || selection.mode === 'all' || (id !== '*' && selection.ids.includes(id));
+// Folder names vary by portal. Only recognise language markers at a
+// delimiter or in brackets, keeping unknown names available for review.
+function folderLanguage(title) {
+  const name = String(title ?? '').normalize('NFKC').toUpperCase().trim();
+  const marker = '(?:ENGLISH|EN|ENG|MULTI[ -]?AUDIO|MULTI|DUAL[ -]?AUDIO|MULTISUBS?|MULTI[ -]?SUBS?|SUBS?|DE|GER|GERMAN|FR|FRE|FRENCH|ES|SPA|SPANISH|IT|ITA|ITALIAN|NL|DUTCH|PL|POLISH|PT|BR|TR|TURKISH|RU|RUSSIAN|AR|ARABIC|BE)';
+  const tags = [];
+  const bracket = new RegExp('[\\[({]\\s*(' + marker + ')\\s*[\\])}]', 'g');
+  for (const match of name.matchAll(bracket)) tags.push(match[1]);
+  const prefix = new RegExp('^\\s*(' + marker + ')\\s*(?:[┃│|:–—-]|$)');
+  const suffix = new RegExp('(?:[┃│|:–—-])\\s*(' + marker + ')\\s*$');
+  for (const match of [prefix.exec(name), suffix.exec(name)]) if (match) tags.push(match[1]);
+  if (/^ENGLISH(?:\s|$)/.test(name) || tags.some(tag => ['EN','ENG','ENGLISH'].includes(tag))) {
+    if (tags.some(tag => /SUB/.test(tag)) || /\b(?:SUBS?|SUBTITLES?|MULTISUBS?)\b/.test(name)) return 'review';
+    return 'english';
+  }
+  if (tags.some(tag => /SUB/.test(tag))) return 'subtitles';
+  if (tags.some(tag => /MULTI|DUAL/.test(tag))) return 'multi';
+  if (tags.length) return 'other';
+  return 'review';
+}
+const folderSelected = (selection, id, title = '') =>
+  id === '' || selection.mode === 'all' ||
+    (selection.mode === 'english' ? id !== '*' && folderLanguage(title) === 'english' :
+      id !== '*' && selection.ids.includes(id));
 module.exports = {
   q,
   doc,
@@ -235,5 +260,6 @@ module.exports = {
   queue,
   selected,
   folderSelected,
+  folderLanguage,
   enabled,
 };

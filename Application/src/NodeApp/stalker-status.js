@@ -10,7 +10,7 @@ const { documents, enabled, now, parse, publicUser } = require('./account-data')
 const { configHash } = require('./stalker-provider');
 const { localSources, indexed, direct, categoryExport, detail, vodVersions } = require('./stalker-browse');
 const { episodeBrowse } = require('./stalker-episodes');
-const { bound, take } = require('./stalker-store');
+const { bound, take, folderLanguage, folderSelected } = require('./stalker-store');
 const { guidePage } = require('./stalker-guide');
 const { liveMatches, channelDetail, channelPage, channelPageFromProvider, liveCategories, livePageEntry, liveSnapshot, byCountry } = require('./stalker-live-browse');
 
@@ -523,13 +523,13 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
           source.foldersTotal = Number(folders[0]?.total ?? 0);
           source.foldersComplete = Number(folders[0]?.done ?? 0);
         } else {
-          const selection = docs[selectionKey]?.sources?.[key];
-          source.folderMode = selection?.mode === 'include' ? 'include' : 'all';
+          const selection = docs[selectionKey]?.sources?.[key] ?? (docs[selectionKey]?.autoEnglish ? { mode: 'english' } : null);
+          source.folderMode = ['include','english'].includes(selection?.mode) ? selection.mode : 'all';
           source.folderIds = source.folderMode === 'include'
             ? Object.values(selection.ids ?? {}).filter(id => typeof id === 'string') : [];
           const selected = new Set(source.folderIds);
           source.folders = folders.filter(folder => folder.folder_id !== '').map(folder => ({ ...folder,
-            selected: source.folderMode === 'all' || (folder.folder_id !== '*' && selected.has(folder.folder_id)) }));
+            languageClass: folderLanguage(folder.title), selected: folderSelected({ mode: source.folderMode, ids: [...selected] }, folder.folder_id, folder.title) }));
           source.foldersSelected = source.folders.filter(folder => folder.selected).length;
           source.foldersTotal = source.folders.length;
           source.foldersComplete = source.folders.filter(folder => complete(folder.status)).length;

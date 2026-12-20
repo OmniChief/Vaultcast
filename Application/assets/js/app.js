@@ -7366,6 +7366,15 @@ try {
   function stalkerCatalogueSettings(host,connections){
     var message=h('p',{className:'muted',role:'status'}),rows=h('div',{className:'stack'}),feed=h('select',{'aria-label':'Catalogue connection'},[h('option',{value:'',text:'All enabled connections'})].concat(connections.filter(function(c){return c.enabled;}).map(function(c){return h('option',{value:c.id,text:c.name});}))),kind=h('select',{'aria-label':'Catalogue type'},[['all','Live TV, Movies & Series'],['live','Live TV'],['vod','Movies'],['series','Series']].map(function(row){return h('option',{value:row[0],text:row[1]});}));
     var card=h('section',{className:'settings-card stack'},[h('h3',{text:'Shared provider catalogue'}),h('p',{text:'Start an import to save the provider catalogue for everyone. Browsing uses the saved data. Expired connections stop offering playback. Imports continue after this page closes.'}),h('div',{className:'row-actions'},[feed,kind]),message,rows]);host.appendChild(card);var timer=null;
+    var autoEnglish=h('button',{className:'btn primary',type:'button',text:'Auto-select English folders'});
+    card.insertBefore(autoEnglish,message);
+    card.insertBefore(h('p',{className:'muted',text:'Automatically select English-labelled Movies and Series folders across enabled connections. Unrecognised and multilingual labels remain available for review.'}),message);
+    autoEnglish.onclick=function(){
+      autoEnglish.disabled=true;message.textContent='Applying English folder selection…';
+      stalkerPost('stalker_catalogue_control',{operation:'auto_english',feed:'',kind:'all'}).then(function(result){
+        render(result);message.textContent='English folder selection enabled. Review other labels under Provider folders to scan.';
+      }).catch(function(error){message.textContent=error.message;}).finally(function(){autoEnglish.disabled=false;});
+    };
     function render(result){
       if(!card.isConnected)return;
       rows.replaceChildren();
@@ -7454,7 +7463,7 @@ try {
       if(source&&source.folders&&source.folders.length)previous[k]=source.folders;
       var folders=(source&&source.folders&&source.folders.length?source.folders:previous[k]||[]).filter(function(f){return f.folder_id&&f.folder_id!=='*';});
       if(draftKey!==k){draftKey=k;draft=null;dirty=false;}
-      if(!draft||!dirty)draft={mode:source&&source.folderMode==='include'?'include':'all',ids:new Set(source&&source.folderIds||[])};
+      if(!draft||!dirty)draft={mode:source&&['include','english'].includes(source.folderMode)?'include':'all',ids:new Set(source&&source.folderMode==='english'?(source.folders||[]).filter(function(f){return f.selected;}).map(function(f){return f.folder_id;}):(source&&source.folderIds||[]))};
       list.replaceChildren();
       var ready=!!source&&(folders.length>0||(source.folders||[]).some(function(f){return f.folder_id==='*';}));
       filteredFolders=[];
@@ -7463,13 +7472,11 @@ try {
       if(!folders.length)info.textContent='No named folders were returned. Select all to scan provider-wide All or select none to skip.';
       // Group provider categories by their explicit language prefix; unprefixed
       // provider brands remain in Other. Keep folder IDs and saved choices intact.
-      var names={EN:'English',DE:'German',ES:'Spanish',NL:'Dutch',IT:'Italian',LA:'Latin American',FR:'French',PT:'Portuguese',BR:'Brazilian',PL:'Polish',TR:'Turkish',AR:'Arabic',RU:'Russian',IN:'Indian',BE:'Belgian'};
       var grouped={},term=search.value.trim().toLowerCase();
       folders.forEach(function(folder){
         if(term&&String(folder.title||folder.folder_id).toLowerCase().indexOf(term)<0)return;
         filteredFolders.push(folder);
-        var match=/^([A-Z]{2,3})\s*[-–:]\s*/.exec((folder.title||'').trim());
-        var code=match?match[1]:'OTHER';
+        var code=({english:'EN',multi:'MULTI',subtitles:'SUBS',other:'OTHER',review:'REVIEW'})[folder.languageClass]||'REVIEW';
         if(!grouped[code])grouped[code]=[];
         grouped[code].push(folder);
       });
@@ -7489,7 +7496,7 @@ try {
         var details=h('details',{className:'settings-card'},[]);
         details.open=!!term||(Object.prototype.hasOwnProperty.call(openGroups,groupKey)?openGroups[groupKey]:code==='EN');
         details.addEventListener('toggle',function(){if(!term)openGroups[groupKey]=details.open;});
-        var summary=h('summary',{text:(code==='OTHER'?'Other / Providers':(names[code]||code)+' ('+code+')')+' · '+entries.length+' folders'});
+        var summary=h('summary',{text:({EN:'English',MULTI:'Multi or dual audio',SUBS:'Subtitle labels',OTHER:'Other languages',REVIEW:'Needs review'})[code]+' · '+entries.length+' folders'});
         var children=h('div',{className:'stack'});
         entries.forEach(function(folder){
           var check=h('input',{type:'checkbox',checked:selected(folder)});
@@ -7509,7 +7516,8 @@ try {
         });
         details.appendChild(summary);details.appendChild(children);list.appendChild(details);
       });
-      info.textContent=folders.length+' folders · '+(draft.mode==='all'?'Scanning all (including provider-wide All)':'Scanning '+draft.ids.size+' selected')+'.';
+      var reviewCount=folders.filter(function(f){return ['review','multi','subtitles'].includes(f.languageClass);}).length;
+      info.textContent=folders.length+' folders · '+(source&&source.folderMode==='english'&&!dirty?'Automatic English selection · '+draft.ids.size+' selected':draft.mode==='all'?'Scanning all (including provider-wide All)':'Scanning '+draft.ids.size+' selected')+' · '+reviewCount+' labels to review.';
     }
     function refresh(){
       if(!card.isConnected)return;
