@@ -210,7 +210,11 @@ async function tool(program, args, signal, timeout, log) {
       combined.addEventListener('abort', abort, { once: true });
       child.once('close', code => {
         combined.removeEventListener('abort', abort);
-        if (failure || code !== 0 || combined.aborted) reject(failure ?? combined.reason ?? new Error('Video preparation failed. Downloaded media was preserved for retry.'));
+        if (failure || code !== 0 || combined.aborted) reject(combined.reason ?? new Error(failure?.code === 'ENOENT'
+          ? 'The ' + (args.includes('-show_streams') ? 'ffprobe' : 'ffmpeg') + ' executable was not found. Check the server tool paths.'
+          : args.includes('-show_streams')
+          ? 'Video verification failed. Check the ffprobe path and saved media.'
+          : 'Video preparation failed. Check the ffmpeg path, disk space and remux log. Downloaded media was preserved for retry.'));
         else resolve(output);
       });
     });
@@ -357,7 +361,7 @@ async function importReady(db, root, job) {
     [JSON.stringify(patch), 'stalker-offline:' + job.id]));
   try {
     // Clear stale errors as soon as the new worker actually takes the job.
-    await updateImport({ stage: 'Starting library importer', autoImportError: null, autoImportVersion: 5 });
+    await updateImport({ stage: 'Starting library importer', autoImportError: null, autoImportVersion: 6 });
     const settings = await db.run(pool => documents(pool, ['settings']));
     const runtime = await readFile(join(root, 'data/runtime/php-cli.json'), 'utf8').then(JSON.parse).catch(() => ({}));
     const candidates = [...new Set([runtime.path, settings.settings?.tools?.php_cli, 'php',
@@ -390,9 +394,12 @@ async function importReady(db, root, job) {
       else if (/could not find driver|pdo_mysql|undefined function|failed to load|fatal error|parse error/i.test(output)) diagnostic = 'PHP CLI started but failed during application startup. Check its PHP version and extensions.';
       else if (result.code != null && result.code !== 0 && diagnostic.startsWith('No usable')) diagnostic = 'PHP CLI started but exited before the library importer could complete.';
     }
-    await db.run(pool => pool.execute(
-      "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?,'$.autoImportVersion',5),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'",
-      [diagnostic, 'stalker-offline:' + job.id]));
+    // The web PHP runtime can import completed files even when no CLI is installed.
+    // Signal it through private application storage. Keep the media in place.
+    const marker = join(root, 'data/runtime/stalker-web-import.pending');
+    await fs.promises.writeFile(marker, '', { mode: 0o660 });
+    await updateImport({ stage: 'Waiting for web PHP library importer', webImportPending: true,
+      autoImportError: null, autoImportVersion: 6 });
   } catch (error) {
     await updateImport({ stage: 'Waiting to retry library import', importRetryAfter: now() + 30 }).catch(() => {});
   }
@@ -417,7 +424,7 @@ function start(db, root) {
           "SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'"))[0]);
         const job = readyRows.map(row => parse(row.payload)).find(j =>
           validId(j?.id) && (j.destination ?? 'library') === 'library' &&
-          (!j.importRetryAfter || Number(j.importRetryAfter) <= now()) && (!j.autoImportError || j.autoImportVersion !== 5));
+          !j.webImportPending && (!j.importRetryAfter || Number(j.importRetryAfter) <= now()) && (!j.autoImportError || j.autoImportVersion !== 6 && /^(No usable PHP CLI|PHP CLI started)/.test(j.autoImportError)));
         if (job) {
           importing = job.id; importingLibrary = true;
           void importReady(db, root, job).finally(() => { importing = null; importingLibrary = false; });

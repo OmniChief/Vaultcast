@@ -1,5 +1,10 @@
 <?php
 declare(strict_types=1);
+if ($path === '/admin/stalker-web-import' && $method === 'POST') {
+    Auth::requireAdmin();
+    StalkerWebImport::run(false);
+    json_out(['ok' => true]);
+}
 if ($path === '/admin/opensubtitles/test' && $method === 'POST') {
     Auth::requireAdmin();
     json_out(OpenSubtitles::testConnection(body_json()));
