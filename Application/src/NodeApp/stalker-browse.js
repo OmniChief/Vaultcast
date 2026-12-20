@@ -570,7 +570,32 @@ async function detail(pool, root, feed, id, decode) {
       showId: show?.showId ?? show?.id ?? '',
     };
   });
-  return entry ? (entry.metadata ?? { id, name: 'Provider video', kind: 'vod', playable: true }) : null;
+  if (!entry) return null;
+  const item = entry.metadata ?? { id, name: 'Provider video', kind: 'vod', playable: true };
+  // Playback metadata is a provider snapshot. Read the current shared title
+  // separately so background TMDB enrichment is visible without another lookup.
+  const match = /^(vod|series):([^:]+)$/.exec(id);
+  if (match) {
+    const rows = await q(pool,
+      'SELECT c.title,c.year,c.tmdb_id,c.payload FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id ' +
+      'WHERE o.feed_id=? AND o.kind=? AND o.item_id=? AND o.config=? AND o.available=1 LIMIT 1',
+      [feed.id, match[1], match[2], configHash(feed)]);
+    if (rows.length) {
+      const row = rows[0], saved = parse(row.payload);
+      item.catalogueStored = true;
+      item.tmdb_id = String(row.tmdb_id || '');
+      if (row.year) item.year = row.year;
+      if (saved.tmdbTitleResolved && /^[1-9]\d{0,11}$/.test(item.tmdb_id)) {
+        const list = value => Array.isArray(value) ? value : String(value || '').split(',').map(s => s.trim()).filter(Boolean);
+        item.cachedTmdb = { ok: true, found: true, id: item.tmdb_id, title: row.title, year: row.year,
+          poster: saved.poster || '', overview: saved.description || '', genres: list(saved.genres),
+          cast: list(saved.actors), director: list(saved.director),
+          url: 'https://www.themoviedb.org/' + (match[1] === 'series' ? 'tv/' : 'movie/') + item.tmdb_id };
+        item.name = row.title;
+      }
+    }
+  }
+  return item;
 }
 
 async function categoryExport(root, feed, kind) {
