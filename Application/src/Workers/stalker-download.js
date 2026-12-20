@@ -356,7 +356,7 @@ function start(db, root) {
         const readyRows = await db.run(async pool => (await pool.execute(
           "SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'"))[0]);
         const job = readyRows.map(row => parse(row.payload)).find(j =>
-          validId(j?.id) && j.auto_import && j.destination === 'library' && !j.autoImportError);
+          validId(j?.id) && j.destination === 'library' && !j.autoImportError);
         if (job) {
           const settings = await db.run(pool => documents(pool, ['settings']));
           const php = settings.settings?.tools?.php_cli || 'php';

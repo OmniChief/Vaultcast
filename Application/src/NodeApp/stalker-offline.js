@@ -308,8 +308,9 @@ async function enqueueOfflineSteps(pool, root, feed, body, viewer, setStage) {
       [feed.id, vod ? 'vod' : 'series', vod ? vod[1] : String(entry.root || item.showId || series[1]), require('./stalker-provider').configHash(feed)]);
     if (!matches.length) return { error: 'This title is not in the streaming catalogue. Refresh it and try again.' };
     const matched = await ensureCatalogueTmdb(pool, matches[0].id, body.tmdb_id);
-    if (matched.error) return { error: matched.error };
-    if (matched.matchRequired) return { ok: true, ...matched };
+    // A provider title remains usable when TMDB is unavailable or ambiguous.
+    // Explicitly supplied IDs must still be validated.
+    if (matched.error && body.tmdb_id) return { error: matched.error };
     const [updated] = await pool.execute('SELECT payload,tmdb_id FROM vaultcast_stalker_library WHERE id=?', [matches[0].id]);
     replacement.catalogue = { ...parse(updated[0].payload), tmdb_id: updated[0].tmdb_id };
   }

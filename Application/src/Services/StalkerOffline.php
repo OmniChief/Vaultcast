@@ -45,14 +45,14 @@ final class StalkerOffline {
     /** Import an explicitly requested library copy using its stored catalogue match. */
     public static function autoImport(string $id): array {
         $job=self::job($id);
-        if(empty($job['auto_import'])||($job['destination']??'')!=='library'||($job['status']??'')!=='ready')
+        if(($job['destination']??'')!=='library'||($job['status']??'')!=='ready')
             return ['ok'=>true,'skipped'=>true];
         $dir=self::root().'/'.$id;
         $lock=fopen($dir.'/import.lock','c');
         if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if($lock)fclose($lock);return ['ok'=>true,'skipped'=>true];}
         try {
             $job=self::job($id);
-            if(($job['status']??'')!=='ready'||empty($job['auto_import']))return ['ok'=>true,'skipped'=>true];
+            if(($job['status']??'')!=='ready'||($job['destination']??'')!=='library')return ['ok'=>true,'skipped'=>true];
             $file=$dir.'/video.mkv';
             if(!is_file($file)||is_link($file))throw new RuntimeException('The completed video file is missing.');
             $private=is_array($job['item']??null)?$job['item']:[];
@@ -72,7 +72,7 @@ final class StalkerOffline {
             }
             $show=trim((string)($item['showName']??$item['seriesName']??''));
             $episode=$show!=='';
-            $title=trim((string)($episode?($meta['name']??$show):($meta['name']??$job['name']??'')));
+            $title=trim((string)($episode?(!empty($job['catalogue']['name'])?$job['catalogue']['name']:$show):($meta['name']??$job['name']??'')));
             if($title==='')throw new RuntimeException('The provider title is missing.');
             if($episode&&(!is_numeric($item['season']??null)||!is_numeric($item['episode']??null)||
                 (int)$item['season']<0||(int)$item['episode']<1))
