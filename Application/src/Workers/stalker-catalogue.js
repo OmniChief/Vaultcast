@@ -577,7 +577,7 @@ module.exports = function catalogueWorker(db, root) {
       lastJob.set(lane, key(choice.job).join('\0'));
       selected.push(choice);
     }
-    if (dirtyFilters.size && now() - lastFilters >= 120) {
+    if (dirtyFilters.size && now() - lastFilters >= 600) {
       const kind = dirtyFilters.values().next().value;
       await database(pool => library.filters(pool, root, kind));
       dirtyFilters.delete(kind);
@@ -608,8 +608,8 @@ module.exports = function catalogueWorker(db, root) {
         // so a pause, refresh or delayed folder takes effect immediately.
         const client = await provider(root, feed, signal);
         await advance(feed, job, signal, client);
-        const until = Date.now() + 3500;
-        for (let i = 0; i < 5 && Date.now() < until; i++) {
+        const until = Date.now() + 10000;
+        for (let i = 0; i < 30 && Date.now() < until; i++) {
           signal?.throwIfAborted();
           const [next] = await database(pool => q(pool,
             'SELECT * FROM vaultcast_stalker_jobs WHERE feed_id=? AND kind=? AND generation=?',

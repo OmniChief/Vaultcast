@@ -97,7 +97,9 @@ module.exports = function startStalkerWorkers(root, db) {
       }
       await heartbeats(version);
       // Resolve existing catalogue titles even when no import is running.
-      if (!titlesRunning && Date.now() >= nextTitles) {
+      const catalogueActivity = await fs.stat(join(runtime, 'stalker-library.active')).catch(() => null);
+      const catalogueBusy = catalogueActivity && Date.now() - catalogueActivity.mtimeMs < 180000;
+      if (!titlesRunning && !catalogueBusy && Date.now() >= nextTitles) {
         nextTitles = Date.now() + 60000;
         titlesRunning = true;
         void guarded.run(async pool => {
@@ -181,8 +183,8 @@ module.exports = function startStalkerWorkers(root, db) {
         }, 15000);
         try {
           const result = await engines[worker.name].tick(controller.signal);
-          // Leave disk time for interactive requests between catalogue slices.
-          worker.next = Date.now() + (worker.name === 'catalogue' && result.busy ? 15000 : worker.delay);
+          // Leave a short interval for interactive requests between catalogue slices.
+          worker.next = Date.now() + (worker.name === 'catalogue' && result.busy ? 3000 : worker.delay);
         } catch (error) {
           worker.next = Date.now() + worker.delay;
         } finally {
