@@ -554,8 +554,9 @@ class StalkerProvider extends ProviderCookies {
     const one = await this.call(type, 'get_ordered_list', { ...params, p: 1 });
     validate(one);
     const second = Object.values(one.data);
+    const firstIds = new Set(first.map(row => String(row.id)));
     const offset = !first.length || (first.length === second.length &&
-      first.every((row, index) => String(row.id) === String(second[index].id))) ? 1 : 0;
+      second.every(row => firstIds.has(String(row.id)))) ? 1 : 0;
     if (first.length || second.length) {
       await this.rememberPagingOffset(type, params, offset);
     }

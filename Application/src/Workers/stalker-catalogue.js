@@ -57,20 +57,21 @@ module.exports = function catalogueWorker(db, root) {
   async function recoverPagination() {
     if (paginationRecovered) return;
     await database(pool => transaction(pool, async connection => {
-      const marker = 'stalker-pagination-recovery-v1';
+      const marker = 'stalker-pagination-recovery-v2';
       if ((await doc(connection, marker)).complete) return;
       const messages = [
         'The portal repeated a Live TV page.',
         'Provider folder total changed during enumeration. Refresh this connection.',
         'Overlapping provider folder pages; completeness is unverified.',
+        'Could not read the Live TV lineup. The previous lineup is still available.',
       ];
       await q(connection,
         "UPDATE vaultcast_stalker_folders f JOIN vaultcast_stalker_jobs j ON j.feed_id=f.feed_id AND j.kind=f.kind AND j.generation=f.generation " +
-        "SET f.status='pending',f.failures=0,f.next_run=0,f.error='' WHERE j.status IN ('failed','waiting','partial') " +
-        "AND f.status IN ('failed','waiting') AND f.error IN (?,?,?)", messages);
+        "SET f.status='pending',f.failures=1,f.next_run=0,f.error='' WHERE j.status IN ('failed','waiting','partial') " +
+        "AND f.status IN ('failed','waiting') AND f.error IN (?,?,?,?)", messages);
       await q(connection,
         "UPDATE vaultcast_stalker_jobs SET status='queued',next_run=0,next_page=1,error='' " +
-        "WHERE status IN ('failed','waiting','partial') AND error IN (?,?,?)", messages);
+        "WHERE status IN ('failed','waiting','partial') AND error IN (?,?,?,?)", messages);
       await save(connection, marker, { complete: true, at: now() });
     }));
     paginationRecovered = true;

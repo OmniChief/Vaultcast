@@ -99,8 +99,25 @@ module.exports = function liveImporter(root, database, commit) {
   async function importPage(job, folder, client) {
     const number = Number(folder.next_page);
     if (number > 10000) throw invalid('Live TV folder exceeds the page limit.');
-    const response = await client.ordered('itv',
-      { sortby: 'number', genre: folder.folder_id, search: '', fav: 0 }, number, page);
+    const params = { sortby: 'number', genre: folder.folder_id, search: '', fav: 0 };
+    let response = await client.ordered('itv', params, number, page);
+    // Some portals return the same first page for p=0 and p=1, sometimes
+    // in a different order. Recover stale offsets using the saved IDs.
+    async function hasUnseen(result) {
+      const rows = page(result).rows;
+      if (!rows.length) return false;
+      const ids = rows.map(row => sha(JSON.stringify([folder.folder_id, String(row.id)])));
+      const seen = await database(pool => q(pool,
+        'SELECT item_id FROM vaultcast_stalker_staging WHERE feed_id=? AND kind=? AND generation=? AND item_id IN (' +
+          ids.map(() => '?').join(',') + ')', [...scope(job), ...ids]));
+      return seen.length < ids.length;
+    }
+    if (number > 1 && Number(folder.failures) > 0 && page(response).rows.length && !(await hasUnseen(response))) {
+      const alternative = await client.call('itv', 'get_ordered_list', { ...params, p: number });
+      if (!(await hasUnseen(alternative))) throw new Error('The portal repeated a Live TV page.');
+      response = alternative;
+      await client.rememberPagingOffset('itv', params, 1);
+    }
     const { rows, total } = page(response);
     const advertised = total ?? (folder.total == null ? null : Number(folder.total));
     const pageSize = Number(response.max_page_items);
@@ -195,7 +212,11 @@ module.exports = function liveImporter(root, database, commit) {
       const retryAt = error.retryAt ?? now() + Math.min(3600, 60 * 2 ** Math.min(6, failures - 1));
       const message = error.catalogue ? error.message : error.authentication ? 'The portal rejected this connection.' :
         error.retryAt ? 'Provider rate limit reached. Live TV import will resume after the cooldown.' :
-        'Could not read the Live TV lineup. The previous lineup is still available.';
+        /^(?:The portal repeated a Live TV page|The portal returned an incomplete Live TV folder|Invalid provider (?:page response|item|total)|Repeated IDs in provider page)\.$/.test(error.message) ? error.message :
+        'Could not read the Live TV lineup' +
+          (/^[A-Z0-9_]{1,48}$/.test(error.code || '') ? ' (' + error.code + ')' :
+            error.status >= 400 && error.status <= 599 ? ' (HTTP ' + error.status + ')' : '') +
+          '. The previous lineup is still available.';
       await commit(job, async connection => {
         const scoped = folder && !error.authentication && (!error.retryAt || error.folderLimited);
         if (scoped) await q(connection,
