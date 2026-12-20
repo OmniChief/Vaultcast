@@ -23,8 +23,13 @@ final class Process {
     public static function phpCli(): ?string {
         $configured=trim(trim((string)(Store::settings()['tools']['php_cli'] ?? '')), "\"'");
         $binary=PHP_OS_FAMILY==='Windows'?'php.exe':'php';
-        $candidates=[$configured,dirname(PHP_BINARY).'/'.$binary,PHP_BINDIR.'/'.$binary];
+        $candidates=[$configured,dirname(PHP_BINARY).'/'.$binary,PHP_BINDIR.'/'.$binary,
+            dirname(dirname(PHP_BINARY)).'/bin/'.$binary];
         foreach(explode(PATH_SEPARATOR,(string)getenv('PATH')) as $dir)if($dir!=='')$candidates[]=rtrim($dir,'/\\').'/'.$binary;
+        if(PHP_OS_FAMILY!=='Windows'){
+            foreach(['/usr/bin/php*','/usr/local/bin/php*','/usr/local/php*/bin/php'] as $pattern)
+                foreach(glob($pattern)?:[] as $path)if(preg_match('/^php(?:[0-9.]+)?$/D',basename($path)))$candidates[]=$path;
+        }
         $php='';
         foreach(array_unique($candidates) as $candidate){
             if($candidate===''||!is_file($candidate)||(PHP_OS_FAMILY!=='Windows'&&!is_executable($candidate)))continue;

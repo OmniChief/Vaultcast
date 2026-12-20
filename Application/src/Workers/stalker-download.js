@@ -338,6 +338,32 @@ async function run(db, root, directory, job) {
   } finally { clearInterval(monitor); await pending; }
 }
 
+async function importReady(db, root, job) {
+  try {
+    const settings = await db.run(pool => documents(pool, ['settings']));
+    const runtime = await readFile(join(root, 'data/runtime/php-cli.json'), 'utf8').then(JSON.parse).catch(() => ({}));
+    const candidates = [...new Set([runtime.path, settings.settings?.tools?.php_cli, 'php',
+      ...(process.platform === 'win32' ? [] : ['php8.4', 'php8.3', 'php8.2', 'php8.1'])]
+      .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim().replace(/^["']|["']$/g, '')))];
+    const hasIni = runtime.ini && (await stat(runtime.ini).catch(() => null))?.isFile();
+    for (const [php, ini] of candidates.flatMap(php => hasIni ? [[php, ['-c', runtime.ini]], [php, []]] : [[php, []]])) {
+      const code = await new Promise(resolve => {
+        const child = spawn(php, [...ini, join(root, 'src', 'Console.php'), 'stalker-auto-import', job.id],
+          { stdio: 'ignore', windowsHide: true });
+        child.once('error', () => resolve(null));
+        child.once('exit', code => resolve(code));
+      });
+      const current = await db.run(pool => getJob(pool, job.id));
+      if (!current || current.status !== 'ready' || current.autoImportVersion === 3 || code === 0) return;
+    }
+    await db.run(pool => pool.execute(
+      "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?,'$.autoImportVersion',3),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'",
+      ['Could not run the library importer. Set a working PHP CLI path in Settings → Advanced.', 'stalker-offline:' + job.id]));
+  } catch (error) {
+    // Leave the ready job intact so the next tick can retry database failures.
+  }
+}
+
 function start(db, root) {
   if (instances.has(db)) return instances.get(db);
   let ticking = false, importing = null;
@@ -356,20 +382,10 @@ function start(db, root) {
         const readyRows = await db.run(async pool => (await pool.execute(
           "SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'"))[0]);
         const job = readyRows.map(row => parse(row.payload)).find(j =>
-          validId(j?.id) && (j.destination ?? 'library') === 'library' && (!j.autoImportError || j.autoImportVersion !== 2));
+          validId(j?.id) && (j.destination ?? 'library') === 'library' && (!j.autoImportError || j.autoImportVersion !== 3));
         if (job) {
-          const settings = await db.run(pool => documents(pool, ['settings']));
-          const php = settings.settings?.tools?.php_cli || 'php';
           importing = job.id;
-          const child = spawn(php, [join(root, 'src', 'Console.php'), 'stalker-auto-import', job.id],
-            { stdio: 'ignore', windowsHide: true });
-          const failed = async () => {
-            await db.run(pool => pool.execute(
-              "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?,'$.autoImportVersion',2),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'",
-              ['Could not start the library importer. Check the PHP CLI setting.', 'stalker-offline:' + job.id])).catch(() => {});
-          };
-          child.on('error', () => { void failed(); importing = null; });
-          child.on('exit', code => { if (code) void failed(); importing = null; });
+          void importReady(db, root, job).finally(() => { importing = null; });
         }
       }
       directory = await ownedDirectory(join(await realpath(join(root, 'data')), 'stalker-offline'));

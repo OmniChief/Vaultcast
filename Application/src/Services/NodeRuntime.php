@@ -6,6 +6,7 @@ final class NodeRuntime
 {
     public static function activate(): void
     {
+        self::publishPhpCli();
         $script = STREAM_ROOT . '/netplay/server.js';
         $statePath = STREAM_DATA . '/runtime/node-relay-activation.json';
         $state = json_decode((string)@file_get_contents($statePath), true) ?: [];
@@ -36,6 +37,27 @@ final class NodeRuntime
         } finally {
             fclose($lock);
         }
+    }
+
+    private static function publishPhpCli(): void
+    {
+        // The relay may have a different PATH from the web PHP service.
+        $file=STREAM_DATA.'/runtime/php-cli.json';
+        $configured=(string)(Store::settings()['tools']['php_cli']??'');
+        $stamp=hash('sha256',STREAM_VERSION.'|'.PHP_BINARY.'|'.$configured);
+        $state=json_decode((string)@file_get_contents($file),true)?:[];
+        if(($state['stamp']??'')===$stamp && (int)($state['checked']??0)>time()-300)return;
+        if(!is_dir(dirname($file)))@mkdir(dirname($file),0770,true);
+        $lock=@fopen($file.'.lock','c');if(!$lock)return;
+        try{
+            if(!flock($lock,LOCK_EX|LOCK_NB))return;
+            $state=json_decode((string)@file_get_contents($file),true)?:[];
+            if(($state['stamp']??'')===$stamp && (int)($state['checked']??0)>time()-300)return;
+            $php=Process::phpCli();
+            $data=['stamp'=>$stamp,'checked'=>time(),'path'=>$php,'ini'=>php_ini_loaded_file()?:null];
+            $tmp=$file.'.'.bin2hex(random_bytes(6));
+            if(@file_put_contents($tmp,json_encode($data),LOCK_EX)!==false){@chmod($tmp,0660);@rename($tmp,$file);}
+        }catch(Throwable $ignored){}finally{fclose($lock);}
     }
 
     public static function stalkerCompatibilityReady(): bool
