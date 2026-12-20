@@ -322,9 +322,18 @@ async function run(db, root, directory, job) {
       const cancelled = Boolean(await stat(join(folder, 'cancel')).catch(() => null));
       // Transport error text can contain signed URLs. Store a fixed message except for our own errors.
       const safe = reason?.name === 'Error' && !reason.code && !/https?:\/\//i.test(reason.message ?? '');
-      await update({ status: cancelled ? 'cancelled' : reason?.updating ? 'queued' : 'failed',
-        stage: cancelled ? 'Cancelled' : reason?.updating ? 'Paused for application update' : 'Download stopped',
-        error: cancelled ? 'Cancelled. Partial downloads were preserved.' : safe ? reason.message : 'The download worker failed. Partial files were preserved; use Retry.' });
+      const message = safe ? reason.message : 'The download worker failed. Partial files were preserved.';
+      const permanent = reason?.permanent || ['ENOSPC', 'EACCES', 'EROFS'].includes(reason?.code) ||
+        /disabled|expired|not enough free disk|exceeds the .*limit|unsupported provider playlist|continuous stream/i.test(message);
+      const retries = Number(job.auto_retries || 0), delays = [30, 120, 300];
+      if (!cancelled && !reason?.updating && !permanent && retries < delays.length) {
+        await update({ status: 'queued', auto_retries: retries + 1, retry_after: now() + delays[retries],
+          stage: `Retry ${retries + 1} of ${delays.length} scheduled in ${delays[retries]} seconds`, error: message });
+      } else {
+        await update({ status: cancelled ? 'cancelled' : reason?.updating ? 'queued' : 'failed',
+          retry_after: 0, stage: cancelled ? 'Cancelled' : reason?.updating ? 'Paused for application update' : 'Download stopped',
+          error: cancelled ? 'Cancelled. Partial downloads were preserved.' : message + (!permanent && !reason?.updating ? ' Use Retry to try again.' : '') });
+      }
     }
   } finally { clearInterval(monitor); await pending; }
 }
@@ -374,6 +383,7 @@ function start(db, root) {
       }
       const rows = await db.run(async pool => (await pool.execute("SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%'"))[0]);
       const jobs = rows.map(row => parse(row.payload)).filter(job => validId(job?.id) && active(job.status))
+        .filter(job => !job.retry_after || Number(job.retry_after) <= now())
         .sort((a,b) => String(a.created ?? '').localeCompare(String(b.created ?? '')));
       for (const candidate of jobs) {
         own = await jobLock(join(directory, candidate.id + '.lock'));

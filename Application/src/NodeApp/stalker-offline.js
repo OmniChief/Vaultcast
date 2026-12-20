@@ -254,7 +254,7 @@ async function queueJob(pool, root, directory, id, replacement) {
     const folder = await ownedDirectory(join(directory, id));
     await removeIfPresent(join(folder, 'cancel'));
     const queued = { ...job, ...replacement, status: 'queued', engine: 'node', stage: 'Queued for download', updated: new Date().toISOString() };
-    delete queued.error; delete queued.job_pid;
+    delete queued.error; delete queued.job_pid; delete queued.retry_after; delete queued.auto_retries;
     await connection.execute('UPDATE vaultcast_documents SET payload=?,revision=revision+1 WHERE name=?', [JSON.stringify(queued), 'stalker-offline:' + id]);
     await connection.commit();
     return { ok: true, id, status: 'queued' };
