@@ -26,8 +26,8 @@ final class StalkerOffline {
         return array_map(static function($j){
             $item=is_array($j['item']??null)?$j['item']:[];$season=$item['seasonName']??'';
             if($season===''&&is_numeric($item['season']??null))$season=(int)$item['season']===0?'Specials':'Season '.(int)$item['season'];
-            return array_merge(array_intersect_key($j,array_flip(['id','name','status','bytes','error','created','updated','destination','stage','connection','delete_requested'])),[
-                'percent'=>$j['status']==='ready'||$j['status']==='imported'?100:($j['percent']??null),'totalBytes'=>(int)($j['totalBytes']??0),'speedBytesPerSecond'=>(int)($j['speedBytesPerSecond']??0),'providerHttpStatus'=>(int)($j['providerHttpStatus']??0),'elapsedSeconds'=>$j['status']==='downloading'?max(0,time()-(int)(strtotime($j['created']??'now')?:time())):0,
+            return array_merge(array_intersect_key($j,array_flip(['id','name','status','bytes','error','autoImportError','created','updated','destination','stage','connection','delete_requested'])),[
+                'error'=>$j['autoImportError']??$j['error']??null,'percent'=>$j['status']==='ready'||$j['status']==='imported'?100:($j['percent']??null),'totalBytes'=>(int)($j['totalBytes']??0),'speedBytesPerSecond'=>(int)($j['speedBytesPerSecond']??0),'providerHttpStatus'=>(int)($j['providerHttpStatus']??0),'elapsedSeconds'=>$j['status']==='downloading'?max(0,time()-(int)(strtotime($j['created']??'now')?:time())):0,
                 'showName'=>(string)($item['showName']??$item['seriesName']??''),'season'=>is_numeric($item['season']??null)?(int)$item['season']:null,'seasonName'=>(string)$season,
                 'episode'=>(string)($item['episode']??$item['episode_number']??''),'episodeTitle'=>(string)($item['episodeTitle']??$item['episode_title']??'')
             ]);
@@ -45,14 +45,14 @@ final class StalkerOffline {
     /** Import an explicitly requested library copy using its stored catalogue match. */
     public static function autoImport(string $id): array {
         $job=self::job($id);
-        if(($job['destination']??'')!=='library'||($job['status']??'')!=='ready')
+        if(($job['destination']??'library')!=='library'||($job['status']??'')!=='ready')
             return ['ok'=>true,'skipped'=>true];
         $dir=self::root().'/'.$id;
         $lock=fopen($dir.'/import.lock','c');
         if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){if($lock)fclose($lock);return ['ok'=>true,'skipped'=>true];}
         try {
             $job=self::job($id);
-            if(($job['status']??'')!=='ready'||($job['destination']??'')!=='library')return ['ok'=>true,'skipped'=>true];
+            if(($job['status']??'')!=='ready'||($job['destination']??'library')!=='library')return ['ok'=>true,'skipped'=>true];
             $file=$dir.'/video.mkv';
             if(!is_file($file)||is_link($file))throw new RuntimeException('The completed video file is missing.');
             $private=is_array($job['item']??null)?$job['item']:[];
@@ -86,7 +86,7 @@ final class StalkerOffline {
             $result=Library::apply($body);
             if(empty($result['ok']))throw new RuntimeException((string)($result['error']??'Library import failed.'));
             $job['status']='imported';$job['stage']='Added to local library';$job['library_item_id']=$result['item_id']??null;
-            unset($job['autoImportError']);self::save($job);
+            unset($job['autoImportError']);self::save($job);@unlink(STREAM_SHM.'/ingest_count.json');
             // Pin the exact catalogue match so subsequent metadata lookups retain it.
             if(preg_match('/^[1-9][0-9]*$/D',$tmdb)){
                 $match=['source'=>'tmdb','id'=>$tmdb,'title'=>$title,'image'=>(string)($meta['poster']??''),
@@ -102,7 +102,7 @@ final class StalkerOffline {
             }
             return ['ok'=>true,'item_id'=>$result['item_id']??null];
         }catch(Throwable $e){
-            $job['autoImportError']=$e->getMessage();$job['stage']='Library import needs attention';self::save($job);
+            $job['autoImportError']=$e->getMessage();$job['autoImportVersion']=2;$job['stage']='Library import needs attention';self::save($job);
             return ['ok'=>false,'error'=>$e->getMessage()];
         }finally{flock($lock,LOCK_UN);fclose($lock);}
     }

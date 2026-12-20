@@ -165,9 +165,11 @@ class Ingest {
             $out['warning'] = 'Transmission is unavailable; provider downloads can still be imported.';
         }
         $st = self::store();
-        $raw = $out['transmission'] ? Acquisition::torrentsForIngest() : StalkerOffline::torrents();
+        $raw = $out['transmission'] ? Acquisition::torrentsForIngest() : [];
         $pending = 0;
         foreach ($raw as $tor) {
+            // Provider downloads have their own automatic library importer.
+            if (!empty($tor['stalker_offline'])) continue;
             if (!is_array($tor) || (float)($tor['percentDone'] ?? 0) < 0.999) continue;
             $h = self::hashOf($tor);
             $rec = Acquisition::ingestImportRecord($tor);
@@ -213,7 +215,7 @@ class Ingest {
                 'imported_before' => $imported ? count($rec['dests'] ?? []) : 0,
             ];
         }
-        $out['provider_downloads']=array_values(array_filter(StalkerOffline::listing(),static function($j){return ($j['destination']??'library')!=='browser'&&!in_array($j['status']??'', ['ready','imported','cancelled'],true);}));
+        $out['provider_downloads']=array_values(array_filter(StalkerOffline::listing(),static function($j){return ($j['destination']??'library')!=='browser'&&(!in_array($j['status']??'', ['ready','imported','cancelled'],true)||!empty($j['autoImportError']));}));
         $out['pending'] = $pending;
         @file_put_contents(STREAM_SHM . '/ingest_count.json', json_encode(['n' => $pending, 'at' => time()]));
         return $out;

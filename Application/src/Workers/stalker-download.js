@@ -356,7 +356,7 @@ function start(db, root) {
         const readyRows = await db.run(async pool => (await pool.execute(
           "SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'"))[0]);
         const job = readyRows.map(row => parse(row.payload)).find(j =>
-          validId(j?.id) && j.destination === 'library' && !j.autoImportError);
+          validId(j?.id) && (j.destination ?? 'library') === 'library' && (!j.autoImportError || j.autoImportVersion !== 2));
         if (job) {
           const settings = await db.run(pool => documents(pool, ['settings']));
           const php = settings.settings?.tools?.php_cli || 'php';
@@ -365,7 +365,7 @@ function start(db, root) {
             { stdio: 'ignore', windowsHide: true });
           const failed = async () => {
             await db.run(pool => pool.execute(
-              "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready' AND JSON_EXTRACT(payload,'$.autoImportError') IS NULL",
+              "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?,'$.autoImportVersion',2),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'",
               ['Could not start the library importer. Check the PHP CLI setting.', 'stalker-offline:' + job.id])).catch(() => {});
           };
           child.on('error', () => { void failed(); importing = null; });
