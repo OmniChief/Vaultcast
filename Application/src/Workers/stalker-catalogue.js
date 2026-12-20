@@ -123,12 +123,13 @@ module.exports = function catalogueWorker(db, root) {
           const discovered = groups(await client.call(job.kind, 'get_categories'));
           await commit(job, async (connection) => {
             const selection = await selected(connection, feed.id, job.kind);
-            for (const [id, title] of discovered)
-              await q(
-                connection,
-                'INSERT IGNORE INTO vaultcast_stalker_folders(feed_id,kind,generation,folder_id,title,status) VALUES(?,?,?,?,?,?)',
-                [...key(job), id, title, folderSelected(selection, id) ? 'pending' : 'skipped'],
-              );
+            for (let offset = 0; offset < discovered.length; offset += 100) {
+              const batch = discovered.slice(offset, offset + 100);
+              await q(connection,
+                'INSERT IGNORE INTO vaultcast_stalker_folders(feed_id,kind,generation,folder_id,title,status) VALUES ' +
+                  batch.map(() => '(?,?,?,?,?,?)').join(','),
+                batch.flatMap(([id, title]) => [...key(job), id, title, folderSelected(selection, id) ? 'pending' : 'skipped']));
+            }
             await q(
               connection,
               "UPDATE vaultcast_stalker_folders SET status='complete',last_success=?,error='',failures=0 WHERE feed_id=? AND kind=? AND generation=? AND folder_id=''",
@@ -233,7 +234,7 @@ module.exports = function catalogueWorker(db, root) {
           );
           await q(
             connection,
-            "UPDATE vaultcast_stalker_jobs SET status='partial',processed=processed+?,next_run=?,error='' WHERE feed_id=? AND kind=?",
+            "UPDATE vaultcast_stalker_jobs SET status='partial',last_hash='scan',processed=processed+?,next_run=?,error='' WHERE feed_id=? AND kind=?",
             [added, now(), ...scope(job)],
           );
         });

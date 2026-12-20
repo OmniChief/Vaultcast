@@ -7366,7 +7366,45 @@ try {
   function stalkerCatalogueSettings(host,connections){
     var message=h('p',{className:'muted',role:'status'}),rows=h('div',{className:'stack'}),feed=h('select',{'aria-label':'Catalogue connection'},[h('option',{value:'',text:'All enabled connections'})].concat(connections.filter(function(c){return c.enabled;}).map(function(c){return h('option',{value:c.id,text:c.name});}))),kind=h('select',{'aria-label':'Catalogue type'},[['all','Live TV, Movies & Series'],['live','Live TV'],['vod','Movies'],['series','Series']].map(function(row){return h('option',{value:row[0],text:row[1]});}));
     var card=h('section',{className:'settings-card stack'},[h('h3',{text:'Shared provider catalogue'}),h('p',{text:'Start an import to save the provider catalogue for everyone. Browsing uses the saved data. Expired connections stop offering playback. Imports continue after this page closes.'}),h('div',{className:'row-actions'},[feed,kind]),message,rows]);host.appendChild(card);var timer=null;
-    function render(result){if(!card.isConnected)return;rows.replaceChildren();if(result.reset&&result.reset.state==='purging'){resetProgress.textContent='Deleting old catalogue · stage '+((result.reset.table||0)+1)+' of 7';resetButton.disabled=true;}else if(result.reset&&result.reset.state==='complete'){resetProgress.textContent='Reset complete. Rebuilding selected folders.';resetButton.disabled=false;}else resetButton.disabled=false;var sources=(result.sources||[]).filter(function(source){return source.status!=='removed';});sources.forEach(function(source){rows.appendChild(h('p',{className:source.error?'bad':'muted',text:source.name+' · '+({live:'Live TV',vod:'Movies',series:'Series'}[source.kind])+' · '+({scan_required:'Ready to scan',expired:'Subscription expired'}[source.status]||source.status)+(source.last_hash==='episodes'?' · Saving seasons and episodes':'')+' · '+source.scanned.toLocaleString()+' provider entries · '+(source.foldersComplete||0)+'/'+(source.foldersTotal||0)+' folders'+(source.currentFolder?' · Folder '+(source.currentFolder.folder_id||'discovery')+' · page '+source.currentFolder.next_page:'')+(source.status==='waiting'?' · Retry '+new Date(source.next_run*1000).toLocaleTimeString():'')+(source.error?' · '+source.error:'' )}));});message.textContent=sources.length?(result.worker?'Catalogue worker is running.':'Completed catalogues remain available to every user.'):'No shared load has been started. Choose the connections and content to load.';clearTimeout(timer);if((result.reset&&result.reset.state==='purging')||sources.some(function(source){return ['queued','running','partial','waiting'].includes(source.status);}))timer=setTimeout(status,3000);}
+    function render(result){
+      if(!card.isConnected)return;
+      rows.replaceChildren();
+      if(result.reset&&result.reset.state==='purging'){
+        resetProgress.textContent='Deleting old catalogue · stage '+((result.reset.table||0)+1)+' of 7';
+        resetButton.disabled=true;
+      }else if(result.reset&&result.reset.state==='complete'){
+        resetProgress.textContent='Reset complete. Rebuilding selected folders.';
+        resetButton.disabled=false;
+      }else resetButton.disabled=false;
+      var sources=(result.sources||[]).filter(function(source){return source.status!=='removed';});
+      sources.forEach(function(source){
+        var section=h('div',{className:'stack'});
+        var name=({live:'Live TV',vod:'Movies',series:'Series'})[source.kind];
+        section.appendChild(h('strong',{text:source.name+' · '+name}));
+        var phase=source.status==='complete'?'Complete':
+          source.status==='waiting'?'Waiting to retry':
+          source.status==='paused'?'Paused':
+          source.status==='scan_required'?'Ready to scan':
+          source.status==='failed'?'Needs attention':
+          source.last_hash==='publish'?'Saving catalogue':
+          source.last_hash==='live_pages'?'Fetching live channels':
+          source.last_hash==='scan'?'Fetching provider pages':
+          source.last_hash==='discovered'?'Waiting for folder selection':'Discovering provider folders';
+        section.appendChild(h('p',{className:source.error?'bad':'muted',text:phase+' · '+source.scanned.toLocaleString()+' entries collected'}));
+        var total=source.foldersTotal||0, done=source.foldersComplete||0;
+        if(total){
+          section.appendChild(h('progress',{max:total,value:done,'aria-label':name+' folders completed'}));
+          section.appendChild(h('p',{className:'muted',text:done+' of '+total+' folders processed'}));
+        }
+        if(source.currentFolder) section.appendChild(h('p',{className:'muted',text:'Current folder · '+(source.currentFolder.title||source.currentFolder.folder_id||'Discovery')+' · page '+source.currentFolder.next_page}));
+        if(source.status==='waiting'&&source.next_run) section.appendChild(h('p',{className:'muted',text:'Retry at '+new Date(source.next_run*1000).toLocaleTimeString()}));
+        if(source.error) section.appendChild(h('p',{className:'bad',text:source.error}));
+        rows.appendChild(section);
+      });
+      message.textContent=sources.length?(result.worker?'Import workflow · 1 Discover folders → 2 Fetch pages → 3 Save catalogue → 4 Background TMDB enrichment':'Saved catalogues remain available to every user.'):'No shared load has been started. Choose the connections and content to load.';
+      clearTimeout(timer);
+      if((result.reset&&result.reset.state==='purging')||sources.some(function(source){return ['queued','running','partial','waiting'].includes(source.status);}))timer=setTimeout(status,3000);
+    }
     function status(){if(!card.isConnected)return;liveApi('stalker_catalogue_status','summary=1').then(render).catch(function(error){if(card.isConnected)message.textContent=error.message;});}
     var resetButton=h('button',{className:'btn danger',text:'Reset & rebuild Stalker catalogue (initial setup)'});
     var resetProgress=h('p',{className:'muted',role:'status'});

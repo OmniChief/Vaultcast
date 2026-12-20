@@ -5,7 +5,7 @@ const { cleanTitle, isCam } = require('./stalker-title');
 const { englishGenres } = require('./stalker-genres');
 const { randomBytes } = require('crypto');
 const { q, take, cache, doc, save, transaction } = require('./stalker-store');
-const { sha, now, parse, enabled } = require('./account-data');
+const { sha, now, parse, enabled, documents } = require('./account-data');
 const { configHash, portalEndpoint } = require('./stalker-provider');
 
 module.exports = function libraryWriter(decode) {
@@ -472,10 +472,17 @@ module.exports = function libraryWriter(decode) {
     if (!key) return new Map();
     const bearer = key.length > 60 && key.split('.').length === 3;
     const pending = new Map();
+    const ids = [...new Set(entries.map(entry => entry.tmdb_id).filter(Boolean))];
+    const fresh = [];
+    const cacheKey = id => 'stalker-tmdb-title-v3:' + kind + ':' + id;
+    // Read cached metadata in one query per batch, shared across feeds.
+    const saved = ids.length ? await documents(pool, ids.map(cacheKey)) : {};
+    for (const id of ids) {
+      const value = saved[cacheKey(id)];
+      if (value?.title && value.expires > now()) pending.set(id, value);
+      else fresh.push(id);
+    }
     async function resolve(id) {
-      const cacheKey = 'stalker-tmdb-title-v3:' + kind + ':' + id;
-      const saved = await doc(pool, cacheKey);
-      if (saved.title && saved.expires > now()) return saved;
       const url = new URL('https://api.themoviedb.org/3/' + (kind === 'series' ? 'tv' : 'movie') + '/' + id);
       url.searchParams.set('language', 'en-GB');
       url.searchParams.set('append_to_response', 'images');
@@ -488,15 +495,20 @@ module.exports = function libraryWriter(decode) {
       if (!title) return null;
       const date = kind === 'series' ? data.first_air_date : data.release_date;
       const releaseDate = /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && !String(date).startsWith('0000') ? date : null;
-      const result = { title, releaseDate, poster: englishPoster(data), original: data.original_title || data.original_name || '', expires: now() + 2592000 };
-      await save(pool, cacheKey, result);
-      return result;
+      return { title, releaseDate, poster: englishPoster(data), original: data.original_title || data.original_name || '', expires: now() + 2592000 };
     }
-    const ids = [...new Set(entries.map(entry => entry.tmdb_id).filter(Boolean))];
-    for (let i = 0; i < ids.length; i += 4) {
-      await Promise.all(ids.slice(i, i + 4).map(async id => {
-        try { pending.set(id, await resolve(id)); } catch { /* Retry on a later import. */ }
+    for (let i = 0; i < fresh.length; i += 4) {
+      const results = await Promise.all(fresh.slice(i, i + 4).map(async id => {
+        try { return [id, await resolve(id)]; } catch { return [id, null]; }
       }));
+      const writes = results.filter(([, value]) => value);
+      if (writes.length) {
+        await q(pool, 'INSERT INTO vaultcast_documents(name,payload) VALUES ' +
+          writes.map(() => '(?,?)').join(',') +
+          ' ON DUPLICATE KEY UPDATE payload=VALUES(payload),revision=revision+1',
+          writes.flatMap(([id, value]) => [cacheKey(id), JSON.stringify(value)]));
+      }
+      for (const [id, value] of results) pending.set(id, value);
     }
     for (const entry of entries) {
       const match = pending.get(entry.tmdb_id);
