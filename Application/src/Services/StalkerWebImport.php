@@ -20,7 +20,9 @@ final class StalkerWebImport
             $rows = \Vaultcast\Repository::rows(
                 "SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%' "
                 . "AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready' "
-                . "AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.webImportPending'))='true' LIMIT 1"
+                . "AND (JSON_UNQUOTE(JSON_EXTRACT(payload,'$.webImportPending'))='true' "
+                . "OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.autoImportError')) LIKE 'No usable PHP CLI%' "
+                . "OR JSON_UNQUOTE(JSON_EXTRACT(payload,'$.autoImportError')) LIKE 'PHP CLI started%') LIMIT 1"
             );
             $id = (string)($rows[0]['id'] ?? '');
             if (!preg_match('/^[a-f0-9]{24}$/D', $id)) return;

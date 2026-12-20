@@ -54,6 +54,7 @@ if (PHP_SAPI !== 'cli') NodeRuntime::activate();
 
 // Complete saved provider downloads on hosts without a PHP CLI.
 if (PHP_SAPI !== 'cli' && function_exists('fastcgi_finish_request')
-    && is_file(STREAM_DATA . '/runtime/stalker-web-import.pending')) {
+    && (is_file(STREAM_DATA . '/runtime/stalker-web-import.pending')
+        || preg_match('#/admin/ingest/?$#', (string)parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH)))) {
     register_shutdown_function([StalkerWebImport::class, 'run']);
 }
