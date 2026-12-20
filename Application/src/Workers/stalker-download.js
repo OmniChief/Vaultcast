@@ -16,6 +16,7 @@ const { cached } = require('../NodeApp/profile-policy');
 const active = status => ['queued', 'downloading'].includes(status);
 const validId = id => typeof id === 'string' && /^[a-f0-9]{24}$/.test(id);
 let running = false;
+let importingLibrary = false;
 const instances = new WeakMap();
 
 async function ownedDirectory(path) {
@@ -339,7 +340,12 @@ async function run(db, root, directory, job) {
 }
 
 async function importReady(db, root, job) {
+  const updateImport = patch => db.run(pool => pool.execute(
+    "UPDATE vaultcast_documents SET payload=JSON_MERGE_PATCH(payload,JSON_EXTRACT(?, '$')),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'",
+    [JSON.stringify(patch), 'stalker-offline:' + job.id]));
   try {
+    // Clear stale errors as soon as the new worker actually takes the job.
+    await updateImport({ stage: 'Starting library importer', autoImportError: null, autoImportVersion: 5 });
     const settings = await db.run(pool => documents(pool, ['settings']));
     const runtime = await readFile(join(root, 'data/runtime/php-cli.json'), 'utf8').then(JSON.parse).catch(() => ({}));
     const candidates = [...new Set([runtime.path, settings.settings?.tools?.php_cli, 'php',
@@ -357,7 +363,14 @@ async function importReady(db, root, job) {
         child.once('close', code => resolve({ code, stderr }));
       });
       const current = await db.run(pool => getJob(pool, job.id));
-      if (!current || current.status !== 'ready' || current.autoImportVersion === 4 || result.code === 0) return;
+      if (!current || current.status !== 'ready' || current.autoImportError) return;
+      if (result.code === 0) {
+        const waits = Number(job.importLockWaits || 0) + 1;
+        await updateImport(waits >= 5
+          ? { stage: 'Library import needs attention', autoImportError: 'The library importer is still locked by another process.', autoImportVersion: 5 }
+          : { stage: 'Waiting for library importer lock', importLockWaits: waits, importRetryAfter: now() + 30 });
+        return;
+      }
       const output = result.stderr || '';
       if (/no space left|disk full|ENOSPC/i.test(output)) diagnostic = 'The PHP importer reported insufficient disk space.';
       else if (/input\/output error|\bEIO\b/i.test(output)) diagnostic = 'The PHP importer reported a disk I/O error.';
@@ -366,10 +379,10 @@ async function importReady(db, root, job) {
       else if (result.code != null && result.code !== 0 && diagnostic.startsWith('No usable')) diagnostic = 'PHP CLI started but exited before the library importer could complete.';
     }
     await db.run(pool => pool.execute(
-      "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?,'$.autoImportVersion',4),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'",
+      "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?,'$.autoImportVersion',5),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'",
       [diagnostic, 'stalker-offline:' + job.id]));
   } catch (error) {
-    // Leave the ready job intact so the next tick can retry database failures.
+    await updateImport({ stage: 'Waiting to retry library import', importRetryAfter: now() + 30 }).catch(() => {});
   }
 }
 
@@ -391,10 +404,11 @@ function start(db, root) {
         const readyRows = await db.run(async pool => (await pool.execute(
           "SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'"))[0]);
         const job = readyRows.map(row => parse(row.payload)).find(j =>
-          validId(j?.id) && (j.destination ?? 'library') === 'library' && (!j.autoImportError || j.autoImportVersion !== 4));
+          validId(j?.id) && (j.destination ?? 'library') === 'library' &&
+          (!j.importRetryAfter || Number(j.importRetryAfter) <= now()) && (!j.autoImportError || j.autoImportVersion !== 5));
         if (job) {
-          importing = job.id;
-          void importReady(db, root, job).finally(() => { importing = null; });
+          importing = job.id; importingLibrary = true;
+          void importReady(db, root, job).finally(() => { importing = null; importingLibrary = false; });
         }
       }
       directory = await ownedDirectory(join(await realpath(join(root, 'data')), 'stalker-offline'));
@@ -437,4 +451,4 @@ function start(db, root) {
   return worker;
 }
 
-module.exports = { start, active: () => running, getJob, jobLock, ownedDirectory };
+module.exports = { start, active: () => running || importingLibrary, getJob, jobLock, ownedDirectory };
