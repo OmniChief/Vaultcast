@@ -149,23 +149,36 @@ module.exports = function catalogueWorker(db, root) {
         const params = { sortby: 'name', category: folder.folder_id, search: '' };
         const bulkKey = configHash(feed) + '/' + job.kind;
         let result;
-        // Some portals honour a larger page size. Only accept the response
-        // when its declared total proves this is the entire folder.
-        if (Number(folder.next_page) === 1 && !Number(folder.processed) && !bulkUnavailable.has(bulkKey)) {
+        // Ask for the provider's entire declared folder in one response. A
+        // resumed folder already has its total; a new one needs a size probe.
+        // Keep existing checkpoints unless the full response can be verified.
+        if (!bulkUnavailable.has(bulkKey)) {
           try {
-            const response = await client.call(job.kind, 'get_ordered_list', {
-              ...params, p: 0, max_page_items: 1000,
-            });
-            const candidate = page(response);
-            if (candidate.total != null && candidate.total > 0 &&
-                candidate.total === candidate.rows.length && candidate.rows.length <= 1000) {
-              result = candidate;
-            } else {
-              bulkUnavailable.add(bulkKey);
+            let total = folder.total == null ? null : Number(folder.total);
+            let candidate;
+            if (total == null) {
+              candidate = page(await client.call(job.kind, 'get_ordered_list', {
+                ...params, p: 0, max_page_items: 1000,
+              }));
+              total = candidate.total;
             }
+            if (total > 0 && (!candidate || candidate.rows.length !== total))
+              candidate = page(await client.ordered(job.kind, { ...params, max_page_items: total }, 1, page));
+            if (candidate && total > 0 && candidate.total === total && candidate.rows.length === total) {
+              const seen = await database(pool => q(pool,
+                'SELECT item_id FROM vaultcast_stalker_folder_items WHERE feed_id=? AND kind=? AND generation=? AND folder_id=?',
+                [...key(job), folder.folder_id]));
+              const ids = new Set(candidate.rows.map(row => String(row.id)));
+              if (seen.length === Number(folder.processed) && seen.every(row => ids.has(String(row.item_id)))) {
+                const existing = new Set(seen.map(row => String(row.item_id)));
+                result = { total, rows: candidate.rows.filter(row => !existing.has(String(row.id))) };
+              }
+            }
+            if (!result) bulkUnavailable.add(bulkKey);
           } catch (error) {
             if (client.signal?.aborted || error.retryAt || (error.authentication && !error.emptyReply)) throw error;
-            if (error.status && ![400,404,405,413,416,422,501].includes(error.status)) throw error;
+            if (error.status && ![400,404,405,413,416,422,501].includes(error.status) &&
+                !/exceeds the size limit/.test(error.message)) throw error;
             bulkUnavailable.add(bulkKey);
           }
         }
