@@ -6906,7 +6906,7 @@ try {
         var providerMetadata=stalkerVodMetadata(item);
         if(item.description||providerMetadata.children.length){
           tmdbCard=h('section',{className:'stalker-tmdb-metadata'},[
-            h('h2',{text:'Provider details'}),
+            h('h2',{text:item.showName||item.name||'Untitled'}),
             item.description?h('p',{text:item.description}):null,
             providerMetadata.children.length?providerMetadata:null
           ]);
