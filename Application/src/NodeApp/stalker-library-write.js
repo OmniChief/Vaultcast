@@ -324,7 +324,7 @@ module.exports = function libraryWriter(decode) {
     if (!candidates.size && m.year && normal)
       for (const row of await q(
         pool,
-        'SELECT c.* FROM vaultcast_stalker_aliases a JOIN vaultcast_stalker_library c ON c.id=a.catalogue_id WHERE c.kind=? AND a.title_key IN (?,?) AND a.year=? LIMIT 101',
+        'SELECT c.* FROM vaultcast_stalker_aliases a FORCE INDEX (alias_match) STRAIGHT_JOIN vaultcast_stalker_library c ON c.id=a.catalogue_id WHERE c.kind=? AND a.title_key IN (?,?) AND a.year=? LIMIT 101',
         [kind, key, displayKey, m.year],
       ))
         if (compatible(m, row)) candidates.set(row.id, row);
@@ -384,7 +384,7 @@ module.exports = function libraryWriter(decode) {
   async function aggregate(pool, id) {
     const rows = await q(
       pool,
-      'SELECT available,payload FROM vaultcast_stalker_offers WHERE catalogue_id=? ORDER BY available DESC,last_seen DESC,feed_id,item_id',
+      'SELECT available,payload FROM vaultcast_stalker_offers FORCE INDEX (offer_title) WHERE catalogue_id=? ORDER BY available DESC,last_seen DESC,feed_id,item_id',
       [id],
     );
     let available = false,
@@ -736,7 +736,7 @@ module.exports = function libraryWriter(decode) {
     }
     const aliasKeys = unique(candidates.flatMap(record => record.aliases));
     if (aliasKeys.length) {
-      const matches = await q(pool, 'SELECT a.title_key,a.year FROM vaultcast_stalker_aliases a JOIN vaultcast_stalker_library c ON c.id=a.catalogue_id ' +
+      const matches = await q(pool, 'SELECT a.title_key,a.year FROM vaultcast_stalker_aliases a FORCE INDEX (alias_match) STRAIGHT_JOIN vaultcast_stalker_library c ON c.id=a.catalogue_id ' +
         'WHERE c.kind=? AND a.title_key IN (' + aliasKeys.map(() => '?').join(',') + ')', [kind, ...aliasKeys]);
       for (const match of matches) blocked.add(owners.get('a:' + match.title_key + ':' + match.year));
     }

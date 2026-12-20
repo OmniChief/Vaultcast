@@ -304,8 +304,7 @@ module.exports = function catalogueWorker(db, root) {
         }
       });
       if (completed) {
-        await database((pool) => library.filters(pool, root, job.kind));
-        dirtyFilters.delete(job.kind);
+        dirtyFilters.add(job.kind);
       }
     } catch (error) {
       if (client.signal?.aborted) return;
@@ -441,6 +440,9 @@ module.exports = function catalogueWorker(db, root) {
             );
           }
         });
+      // Backfills and catalogue expiry scans can read the entire library.
+      // Connection expiry above still runs while imports are in progress.
+      if (jobs.some(job => pending(job.status))) return;
       await library.refreshLocal(pool);
       const expired = await q(
         pool,
@@ -559,19 +561,19 @@ module.exports = function catalogueWorker(db, root) {
       lastJob.set(lane, key(choice.job).join('\0'));
       selected.push(choice);
     }
-    if (dirtyFilters.size && now() - lastFilters >= 600) {
-      const kind = dirtyFilters.values().next().value;
-      await database(pool => library.filters(pool, root, kind));
-      dirtyFilters.delete(kind);
-      lastFilters = now();
-    }
     if (!selected.length) {
       await unlink(join(root, 'data/runtime/stalker-library.active')).catch(() => {});
-      if (now() - lastFilters > 30) {
+      // Facet counts scan the shared catalogue. Wait until all enabled
+      // imports have finished, including jobs waiting for a provider cooldown.
+      const importsPending = initial.jobs.some(job => pending(job.status) &&
+        feeds.has(job.feed_id) && configHash(feeds.get(job.feed_id)) === job.config);
+      if (!importsPending && now() - lastFilters > 30) {
         await database(async (pool) => {
           for (const kind of ['vod', 'series'])
-            if (!(await cached(root, 'stalker_library_filters_v3_' + kind)))
+            if (dirtyFilters.has(kind) || !(await cached(root, 'stalker_library_filters_v3_' + kind))) {
               await library.filters(pool, root, kind);
+              dirtyFilters.delete(kind);
+            }
         });
         lastFilters = now();
       }

@@ -33,6 +33,8 @@ module.exports = function startStalkerWorkers(root, db) {
     trendingRunning = false,
     nextTitles = 0,
     titlesRunning = false,
+    nextCatalogueCheck = 0,
+    cataloguePending = false,
     first = 0,
     operations = 0;
   let flagsInitialized = false;
@@ -98,7 +100,15 @@ module.exports = function startStalkerWorkers(root, db) {
       await heartbeats(version);
       // Resolve existing catalogue titles even when no import is running.
       const catalogueActivity = await fs.stat(join(runtime, 'stalker-library.active')).catch(() => null);
-      const catalogueBusy = catalogueActivity && Date.now() - catalogueActivity.mtimeMs < 180000;
+      const recentActivity = catalogueActivity && Date.now() - catalogueActivity.mtimeMs < 180000;
+      if (!recentActivity && Date.now() >= nextCatalogueCheck &&
+          (Date.now() >= nextTitles || Date.now() >= nextTrending)) {
+        nextCatalogueCheck = Date.now() + 30000;
+        cataloguePending = await guarded.run(async pool =>
+          (await q(pool, "SELECT 1 FROM vaultcast_stalker_jobs WHERE status IN ('queued','running','partial','waiting') LIMIT 1")).length > 0
+        ).catch(() => true);
+      }
+      const catalogueBusy = !!recentActivity || cataloguePending;
       if (!titlesRunning && !catalogueBusy && Date.now() >= nextTitles) {
         nextTitles = Date.now() + 60000;
         titlesRunning = true;
@@ -111,7 +121,7 @@ module.exports = function startStalkerWorkers(root, db) {
         }).catch(() => {}).finally(() => { titlesRunning = false; });
       }
       // Refresh shared rankings independently of viewer requests and catalogue scans.
-      if (!trendingRunning && Date.now() >= nextTrending) {
+      if (!trendingRunning && !catalogueBusy && Date.now() >= nextTrending) {
         nextTrending = Date.now() + 900000;
         trendingRunning = true;
         void guarded.run(async pool => {
