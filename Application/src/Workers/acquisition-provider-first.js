@@ -1,6 +1,6 @@
 'use strict';
 
-const { open } = require('fs').promises;
+const { open, readFile } = require('fs').promises;
 const { join } = require('path');
 const { locksAvailable, lockFile } = require('./file-lock');
 const { documents, sha, enabled, now } = require('../NodeApp/account-data');
@@ -17,7 +17,7 @@ const pending = entry => entry && ['queued','queued_local','scheduled','retry_wa
   !entry.magnet && !entry.url && entry.provider_first_version !== 1 &&
   Number(entry.eligible_at || 0) <= now() && Number(entry.provider_retry_after || 0) <= now();
 
-async function findEpisodes(pool, root, feed, parent) {
+async function findEpisodes(pool, root, feed, parent, wanted) {
   const found = new Map(), visited = new Set(), branches = [{ id: parent, season: null }];
   const deadline = Date.now() + 90000;
   const response = { status() { return this; }, json(value) { return value; } };
@@ -36,10 +36,11 @@ async function findEpisodes(pool, root, feed, parent) {
         const season = item.season != null && /^\d+$/.test(String(item.season)) ? Number(item.season) :
           match ? Number(match[1]) : branch.season;
         if (!item.playable) {
-          if (item.id) branches.push({ id: String(item.id), season });
+          if (item.id && (season == null || [...wanted].some(key => key.startsWith(season + ':')))) branches.push({ id: String(item.id), season });
         } else if ((season != null || branch.id === parent) && /^\d+$/.test(String(item.episode)) && Number(item.episode) > 0) {
           const key = (season ?? 1) + ':' + Number(item.episode);
-          if (!found.has(key)) found.set(key, item);
+          if (wanted.has(key) && !found.has(key)) found.set(key, item);
+          if (found.size === wanted.size) return found;
         }
       }
       if (!result.hasMore) break;
@@ -83,7 +84,15 @@ async function tick(pool, root) {
   if (!locksAvailable()) return;
   const { acquire_queue: initial, live_iptv: live, settings } =
     await documents(pool, ['acquire_queue','live_iptv','settings']);
-  if (!enabled(settings?.features?.downloads) || !initial || typeof initial !== 'object') return;
+  if (!initial || typeof initial !== 'object') return;
+  // Match PHP's managed Transmission default for older installations.
+  let downloadsEnabled = enabled(settings?.features?.downloads);
+  if (!downloadsEnabled && !enabled(settings?.features_explicit?.downloads)) {
+    const ini = await readFile(join(root, 'data/runtime/transmission.ini'), 'utf8').catch(() => '');
+    const section = ini.match(/^\[transmission\][^\S\r\n]*\r?\n([^[]*)/m)?.[1] ?? '';
+    downloadsEnabled = /^port\s*=\s*"?[1-9]\d*/m.test(section) && /^username\s*=\s*"?[^"\s]/m.test(section);
+  }
+  if (!downloadsEnabled) return;
   await syncDownloads(pool, root, initial);
   const due = Object.values(initial).filter(pending);
   if (!due.length) return;
@@ -104,14 +113,17 @@ async function tick(pool, root) {
     if (new Set(candidates.map(row => row.id)).size > 1) candidates = [];
   }
   const matches = new Map();
+  const wanted = new Set(entries.map(entry => Number(entry.season) + ':' + Number(entry.episode)));
+  let lookupFailed = false;
   for (const row of candidates) {
     const feed = feeds.find(f => f.id === row.feed_id);
     try {
-      const episodes = await findEpisodes(pool, root, feed, String(row.item_id));
+      const episodes = await findEpisodes(pool, root, feed, String(row.item_id), wanted);
       for (const [key, item] of episodes) {
         if (!matches.has(key)) matches.set(key, { feed, item });
       }
     } catch {
+      lookupFailed = true;
       // An unavailable portal must not block the RSS fallback.
     }
   }
@@ -143,7 +155,8 @@ async function tick(pool, root) {
         entry.stalker_offline_id = result.id;
         entry.message = 'Queued from Stalker / streaming';
       } else {
-        entry.message = 'No available Stalker match; waiting for RSS search';
+        entry.message = lookupFailed ? 'Stalker episode lookup unavailable; waiting for RSS search' :
+          'No available Stalker match; waiting for RSS search';
       }
       entry.provider_checked = true;
       entry.provider_first_version = 1;
