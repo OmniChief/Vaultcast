@@ -7297,7 +7297,7 @@ try {
       state._stalkerBrowse={owner:owner,kind:'live',parent:''};
       if(countryBrowser){countryBrowser.show();return;}
       if(!countryLoading){countryLoading=window.VaultcastStalkerCountries?Promise.resolve():new Promise(function(resolve,reject){var script=document.createElement('script');script.src=window.VaultcastDependencies.stalkerCountries;script.onload=resolve;script.onerror=function(){script.remove();reject(new Error('Could not load country browsing.'));};document.head.appendChild(script);});}
-      countryLoading.then(function(){if(!current()||kind!=='live'||root.classList.contains('stalker-downloads'))return;if(!countryBrowser)countryBrowser=window.VaultcastStalkerCountries(countryHost,{owner:owner,connections:connections,h:h,api:liveApi,play:playStalkerItem,current:function(){return current()&&kind==='live'&&!root.classList.contains('stalker-downloads');},saved:state._stalkerCountryBrowse&&state._stalkerCountryBrowse.owner===owner?state._stalkerCountryBrowse:null,save:function(value){value.owner=owner;state._stalkerCountryBrowse=value;}});countryBrowser.show();}).catch(function(error){countryLoading=null;if(current()){countryHost.replaceChildren(h('p',{className:'bad',text:error.message}),h('button',{className:'btn',text:'Retry',onClick:countryView}));}});
+      countryLoading.then(function(){if(!current()||kind!=='live'||root.classList.contains('stalker-downloads'))return;if(!countryBrowser)countryBrowser=window.VaultcastStalkerCountries(countryHost,{owner:owner,connections:connections,h:h,api:liveApi,play:playStalkerItem,guide:function(channels,pick){return guideEl(channels,{onPick:pick});},current:function(){return current()&&kind==='live'&&!root.classList.contains('stalker-downloads');},saved:state._stalkerCountryBrowse&&state._stalkerCountryBrowse.owner===owner?state._stalkerCountryBrowse:null,save:function(value){value.owner=owner;state._stalkerCountryBrowse=value;}});countryBrowser.show();}).catch(function(error){countryLoading=null;if(current()){countryHost.replaceChildren(h('p',{className:'bad',text:error.message}),h('button',{className:'btn',text:'Retry',onClick:countryView}));}});
     }
     function onDemandView(){
       var combined=kind!=='live'&&!parent;vodHost.hidden=!combined;feed.closest('label').hidden=true;
@@ -8264,13 +8264,13 @@ try {
         var on = p === current || p.kind === 'run' && p.startUnix <= now && p.endUnix > now;
         var title = (ch.kind === 'iptv' && p.kind === 'live') ? (ch.name + ' \u00b7 live') : p.title;
         blocks.push(h('button', {
-          className:'g-prog' + (on ? ' on' : '') + (p.endUnix <= now ? ' past' : ''), type:'button',
+          'data-programme-start':String(p.startUnix), className:'g-prog' + (on ? ' on' : '') + (p.endUnix <= now ? ' past' : ''), type:'button',
           style:'left:' + (100 * (s - start) / span) + '%;width:' + (100 * (e - s) / span) + '%',
           title: title + ' \u00b7 ' + fmtClock(p.startUnix) + '\u2013' + fmtClock(p.endUnix),
-          onClick: function(){ if (on || p.endUnix > now) { if (onPick) onPick(ch.id); else openLivePlayer(ch.id); } }
+          onClick: function(){ if (on || p.endUnix > now) { if (onPick) onPick(ch.id,p); else openLivePlayer(ch.id); } }
         }, [ h('span', { className:'g-title', text: title }), h('span', { className:'g-time', text: fmtClock(p.startUnix) }) ]));
       });
-      return h('div', { className:'g-row' }, [
+      return h('div', { className:'g-row', 'data-guide-channel':String(ch.id) }, [
         h('button', { className:'g-chan', type:'button', title:'Watch ' + ch.name, onClick: function(){ if (onPick) onPick(ch.id); else openLivePlayer(ch.id); } }, [
           h('span', { className:'g-num', text: String(ch.number) }),
           chanLogoEl(ch, 'g-logo'),
