@@ -102,7 +102,7 @@ final class StalkerOffline {
             }
             return ['ok'=>true,'item_id'=>$result['item_id']??null];
         }catch(Throwable $e){
-            $job['autoImportError']=$e->getMessage();$job['autoImportVersion']=3;$job['stage']='Library import needs attention';self::save($job);
+            $job['autoImportError']=$e->getMessage();$job['autoImportVersion']=4;$job['stage']='Library import needs attention';self::save($job);
             return ['ok'=>false,'error'=>$e->getMessage()];
         }finally{flock($lock,LOCK_UN);fclose($lock);}
     }

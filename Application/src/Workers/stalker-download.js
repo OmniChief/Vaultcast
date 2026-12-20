@@ -346,19 +346,28 @@ async function importReady(db, root, job) {
       ...(process.platform === 'win32' ? [] : ['php8.4', 'php8.3', 'php8.2', 'php8.1'])]
       .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim().replace(/^["']|["']$/g, '')))];
     const hasIni = runtime.ini && (await stat(runtime.ini).catch(() => null))?.isFile();
+    let diagnostic = 'No usable PHP CLI executable was found by the download worker.';
     for (const [php, ini] of candidates.flatMap(php => hasIni ? [[php, ['-c', runtime.ini]], [php, []]] : [[php, []]])) {
-      const code = await new Promise(resolve => {
+      const result = await new Promise(resolve => {
         const child = spawn(php, [...ini, join(root, 'src', 'Console.php'), 'stalker-auto-import', job.id],
-          { stdio: 'ignore', windowsHide: true });
-        child.once('error', () => resolve(null));
-        child.once('exit', code => resolve(code));
+          { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+        let stderr = '';
+        child.stderr.on('data', chunk => { if (stderr.length < 8192) stderr += chunk.toString().slice(0, 8192 - stderr.length); });
+        child.once('error', error => resolve({ error: error.code }));
+        child.once('close', code => resolve({ code, stderr }));
       });
       const current = await db.run(pool => getJob(pool, job.id));
-      if (!current || current.status !== 'ready' || current.autoImportVersion === 3 || code === 0) return;
+      if (!current || current.status !== 'ready' || current.autoImportVersion === 4 || result.code === 0) return;
+      const output = result.stderr || '';
+      if (/no space left|disk full|ENOSPC/i.test(output)) diagnostic = 'The PHP importer reported insufficient disk space.';
+      else if (/input\/output error|\bEIO\b/i.test(output)) diagnostic = 'The PHP importer reported a disk I/O error.';
+      else if (result.error === 'EACCES' || /permission denied|operation not permitted/i.test(output)) diagnostic = 'The PHP importer could not access a required file or directory.';
+      else if (/could not find driver|pdo_mysql|undefined function|failed to load|fatal error|parse error/i.test(output)) diagnostic = 'PHP CLI started but failed during application startup. Check its PHP version and extensions.';
+      else if (result.code != null && result.code !== 0 && diagnostic.startsWith('No usable')) diagnostic = 'PHP CLI started but exited before the library importer could complete.';
     }
     await db.run(pool => pool.execute(
-      "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?,'$.autoImportVersion',3),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'",
-      ['Could not run the library importer. Set a working PHP CLI path in Settings → Advanced.', 'stalker-offline:' + job.id]));
+      "UPDATE vaultcast_documents SET payload=JSON_SET(payload,'$.autoImportError',?,'$.autoImportVersion',4),revision=revision+1 WHERE name=? AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'",
+      [diagnostic, 'stalker-offline:' + job.id]));
   } catch (error) {
     // Leave the ready job intact so the next tick can retry database failures.
   }
@@ -382,7 +391,7 @@ function start(db, root) {
         const readyRows = await db.run(async pool => (await pool.execute(
           "SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.status'))='ready'"))[0]);
         const job = readyRows.map(row => parse(row.payload)).find(j =>
-          validId(j?.id) && (j.destination ?? 'library') === 'library' && (!j.autoImportError || j.autoImportVersion !== 3));
+          validId(j?.id) && (j.destination ?? 'library') === 'library' && (!j.autoImportError || j.autoImportVersion !== 4));
         if (job) {
           importing = job.id;
           void importReady(db, root, job).finally(() => { importing = null; });
