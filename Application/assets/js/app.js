@@ -7471,7 +7471,7 @@ try {
           var label=folder._seasonLabel;
           addEpisodes(loaded.filter(function(item){return (item.seasonName||(item.season!=null?(Number(item.season)===0?'Specials':'Season '+item.season):'Season unknown'))===label;}),e.currentTarget);
         }}):null;
-        if(seasonAdd)folder.appendChild(seasonAdd);results.appendChild(folder);});
+        if(seasonAdd){seasonAdd.classList.add('stalker-season-add');seasonAdd.onclick=function(e){e.preventDefault();e.stopPropagation();addEpisodes(loaded.filter(function(item){return (item.seasonName||(item.season!=null?(Number(item.season)===0?'Specials':'Season '+item.season):'Season unknown'))===folder._seasonLabel;}),seasonAdd);};folder.firstChild.appendChild(seasonAdd);}results.appendChild(folder);});
       if(episodeView&&!results.childElementCount)results.appendChild(h('p',{className:'muted',text:query.value.trim()?'No matching episodes in the loaded seasons. Load more seasons or clear the search.':'The provider returned no episodes for this series.'}));
     }
     function episodeCoordinates(item){

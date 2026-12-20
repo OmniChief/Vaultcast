@@ -3535,3 +3535,6 @@ html.tv-remote-device .player-overlay.stalker-library-player.bar-idle .player-ba
 .stalker-tv-feature-copy{padding:16px}
 .stalker-tv-content>.guide-scroll,.stalker-tv-list .guide-scroll{margin:0;max-height:75vh;overflow:auto}
 .stalker-tv-list .g-head{position:sticky;top:0;z-index:5;background:var(--bg2)}
+
+.stalker-season>summary:has(.stalker-season-add){display:flex;align-items:center;justify-content:space-between;gap:12px}
+.stalker-season-add{margin-left:auto;flex:none}
