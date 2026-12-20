@@ -566,6 +566,45 @@ class StalkerProvider extends ProviderCookies {
       : page === 2 && !offset ? one : this.call(type, 'get_ordered_list', { ...params, p: page - 1 + offset });
   }
 
+  // Fetch a bounded window once the portal's page numbering is known. The
+  // caller validates and checkpoints the returned pages in their original order.
+  async orderedWindow(type, params, page, validate, processed) {
+    const first = validate(await this.ordered(type, params, page, validate));
+    const size = first.rows.length;
+    if (!size || first.total == null || processed + size >= first.total) return { pages: [first] };
+    const throttleKey = 'stalker_parallel_pages_' + sha(phpJson([this.feed.url, this.feed.mac]));
+    if (await cached(this.root, throttleKey)) return { pages: [first] };
+    const key = 'stalker_paging_v2_' + sha(phpJson([this.feed, type, params]));
+    const mode = await cached(this.root, key);
+    if (!mode || ![0, 1].includes(Number(mode.offset))) return { pages: [first] };
+    const count = Math.min(8, Math.ceil((first.total - processed) / size), 10001 - page);
+    if (count <= 1) return { pages: [first] };
+    const replies = await Promise.allSettled(Array.from({ length: count - 1 }, (_, index) =>
+      this.call(type, 'get_ordered_list', { ...params, p: page + index + Number(mode.offset) })
+        .then(validate)));
+    const limited = replies.find(reply => reply.status === 'rejected' && reply.reason.retryAt);
+    if (limited) {
+      // Avoid repeatedly opening parallel requests against a rate-limited portal.
+      const hash = sha(throttleKey);
+      await atomicJson(join(this.root, 'data/cache/kv', hash.slice(0, 2), hash + '.json'), {
+        e: Math.max(now() + 1800, Number(limited.reason.retryAt)), v: { serial: true },
+      });
+      throw limited.reason;
+    }
+    this.signal?.throwIfAborted();
+    const pages = [first], ids = new Set(first.rows.map(row => String(row.id)));
+    for (const reply of replies) {
+      if (reply.status !== 'fulfilled') break;
+      const next = reply.value;
+      const remaining = first.total - processed - pages.length * size;
+      if (next.total !== first.total || next.rows.length !== Math.min(size, remaining) ||
+          next.rows.some(row => ids.has(String(row.id)))) break;
+      for (const row of next.rows) ids.add(String(row.id));
+      pages.push(next);
+    }
+    return { pages };
+  }
+
   async accountExpiry() {
     const responses = [],
       sources = [];

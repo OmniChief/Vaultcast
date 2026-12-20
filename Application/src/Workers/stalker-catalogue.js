@@ -169,7 +169,15 @@ module.exports = function catalogueWorker(db, root) {
             bulkUnavailable.add(bulkKey);
           }
         }
-        if (!result) result = page(await client.ordered(job.kind, params, Number(folder.next_page), page));
+        let pages = 1;
+        if (!result) {
+          const window = await client.orderedWindow(job.kind, params, Number(folder.next_page), page, Number(folder.processed));
+          pages = window.pages.length;
+          result = {
+            total: window.pages[0].total,
+            rows: window.pages.flatMap(part => part.rows),
+          };
+        }
         // Some portals change their page numbering after the initial probe.
         // Recover only from an alternate page containing entirely unseen IDs.
         const already = Number(folder.processed);
@@ -280,8 +288,8 @@ module.exports = function catalogueWorker(db, root) {
           }
           await q(
             connection,
-            "UPDATE vaultcast_stalker_folders SET status=?,next_page=next_page+1,processed=?,total=?,last_success=?,error='',failures=0,next_run=0 WHERE feed_id=? AND kind=? AND generation=? AND folder_id=?",
-            [!rows.length || (total != null && processed === total) ? 'complete' : 'partial', processed, total, now(), ...key(job), folder.folder_id],
+            "UPDATE vaultcast_stalker_folders SET status=?,next_page=next_page+?,processed=?,total=?,last_success=?,error='',failures=0,next_run=0 WHERE feed_id=? AND kind=? AND generation=? AND folder_id=?",
+            [!rows.length || (total != null && processed === total) ? 'complete' : 'partial', pages, processed, total, now(), ...key(job), folder.folder_id],
           );
           await q(
             connection,
