@@ -7418,6 +7418,26 @@ try {
         });
         state._stalkerEpisodeNav={feed:feed.value,parent:parent,items:orderedEpisodes};
       }
+      function addEpisodes(entries,button){
+        var list=entries.filter(function(item){return item&&item.playable;});
+        if(!list.length)return;
+        if(!next.hidden){toast('Wait for all seasons to load.');return;}
+        button.disabled=true;
+        var done=0,failed=0,source=feed.value,show=trail.length?trail[0].name:'';
+        function step(){
+          if(done+failed>=list.length){button.disabled=false;status.textContent=done+' queued for library'+(failed?' · '+failed+' need attention. Check Downloads or retry.':'.');return;}
+          var item=list[done+failed];
+          status.textContent='Queueing episode '+(done+failed+1)+' of '+list.length+'…';
+          stalkerPost('stalker_download',{feed:source,id:item.id,name:item.name,showName:show,destination:'library',auto_import:true}).then(function(result){
+            if(result.matchRequired)throw new Error('TMDB match required');done++;
+          }).catch(function(){failed++;}).then(step);
+        }
+        step();
+      }
+      if(episodeView&&can('downloads_request')&&can('ingest_import')&&userAreaAllowed('library')&&loaded.length){
+        var batch=h('button',{className:'btn',text:'Add whole show to library',onClick:function(e){addEpisodes(loaded,e.currentTarget);}});
+        results.appendChild(h('div',{className:'row-actions'},[batch]));
+      }
       loaded.forEach(function(item){
         if(episodeView&&query.value.trim()&&(item.name+' '+(item.episodeTitle||'')).toLowerCase().indexOf(query.value.trim().toLowerCase())<0)return;
         var button=h('button',{className:'btn',text:item.kind==='live'?'Watch':item.playable?'View details':'Explore',onClick:function(){if(state._stalkerBrowse)state._stalkerBrowse.folders=Array.from(results.querySelectorAll('details[data-folder]')).map(function(folder){return [folder.getAttribute('data-folder'),folder.open];});if(item.kind==='live'||item.playable){var playItem=item;if(kind==='series'&&showContext){playItem=Object.assign({},item,{showName:item.showName||(trail.length?trail[0].name:showContext.name),_stalkerMatchTitle:showContext._stalkerMatchTitle||showContext.name,_stalkerLanguage:showContext._stalkerLanguage,_stalkerLookupFolders:showContext._stalkerLookupFolders});}else if(kind==='series'&&!playItem.showName&&trail.length)playItem=Object.assign({},item,{showName:trail[0].name});playStalkerItem(feed.value,playItem,button);}else{parent=item.id;showContext=Object.assign({},item);trail.push({id:item.id,name:item.name});query.value='';page=1;back.hidden=false;load(false,true);}}});
@@ -7428,7 +7448,7 @@ try {
           var match=String(item.name||'').match(/(?:season\s*(\d+)|\bS(\d{1,2})E\d+\b)/i);
           if(seasonLabel==='Season unknown'&&match)seasonLabel='Season '+(match[1]||match[2]);
           var key=feed.value+':'+parent+':'+seasonLabel,folder=seasons.get(key);
-          if(!folder){folder=h('details',{className:'stalker-season',open:query.value.trim()?true:seasonState.has(key)?seasonState.get(key):seasons.size===0,'data-season':key},[h('summary',{text:seasonLabel})]);folder._episodes=[];seasons.set(key,folder);}
+          if(!folder){folder=h('details',{className:'stalker-season',open:query.value.trim()?true:seasonState.has(key)?seasonState.get(key):seasons.size===0,'data-season':key},[h('summary',{text:seasonLabel})]);folder._episodes=[];folder._seasonLabel=seasonLabel;seasons.set(key,folder);}
           var episodeNumber=String(item.episode||'').trim();
           if(!episodeNumber){var idMatch=String(item.id||'').match(/:([^:]+)$/);if(idMatch&&/^\d+$/.test(idMatch[1]))episodeNumber=idMatch[1];}
           var episodeLabel=episodeNumber?'Episode '+episodeNumber:'Episode';
@@ -7446,7 +7466,12 @@ try {
       Array.from(seasons.entries()).sort(function(a,b){
         function seasonNumber(entry){var label=entry[1].firstChild.textContent,match=label.match(/^Season\s+(\d+)/i);return match?Number(match[1]):/^Specials$/i.test(label)?0:-1;}
         return seasonNumber(a)-seasonNumber(b)||b[1].firstChild.textContent.localeCompare(a[1].firstChild.textContent,undefined,{numeric:true});
-      }).forEach(function(pair){var key=pair[0],folder=pair[1];folder.firstChild.textContent+=' · '+folder._episodes.length+' episodes';function fill(){if(folder.open&&!folder._filled){folder._episodes.slice().sort(function(a,b){return a.number-b.number;}).forEach(function(entry){folder.appendChild(entry.row);});folder._filled=true;}seasonState.set(key,folder.open);if(state._stalkerBrowse)state._stalkerBrowse.seasons=Array.from(seasonState);}folder.ontoggle=fill;fill();results.appendChild(folder);});
+      }).forEach(function(pair){var key=pair[0],folder=pair[1];folder.firstChild.textContent+=' · '+folder._episodes.length+' episodes';function fill(){if(folder.open&&!folder._filled){folder._episodes.slice().sort(function(a,b){return a.number-b.number;}).forEach(function(entry){folder.appendChild(entry.row);});folder._filled=true;}seasonState.set(key,folder.open);if(state._stalkerBrowse)state._stalkerBrowse.seasons=Array.from(seasonState);}folder.ontoggle=fill;fill();
+        var seasonAdd=can('downloads_request')&&can('ingest_import')&&userAreaAllowed('library')?h('button',{className:'btn ghost',text:'Add season to library',onClick:function(e){
+          var label=folder._seasonLabel;
+          addEpisodes(loaded.filter(function(item){return (item.seasonName||(item.season!=null?(Number(item.season)===0?'Specials':'Season '+item.season):'Season unknown'))===label;}),e.currentTarget);
+        }}):null;
+        if(seasonAdd)folder.appendChild(seasonAdd);results.appendChild(folder);});
       if(episodeView&&!results.childElementCount)results.appendChild(h('p',{className:'muted',text:query.value.trim()?'No matching episodes in the loaded seasons. Load more seasons or clear the search.':'The provider returned no episodes for this series.'}));
     }
     function episodeCoordinates(item){
