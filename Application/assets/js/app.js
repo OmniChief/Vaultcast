@@ -7894,29 +7894,48 @@ try {
   // Official player destinations linked from the Freely TV guide.
   // These open the broadcaster's player, where its own sign-in rules apply.
   var ukBroadcasters=[
-    [1,'BBC One','BBC','https://www.bbc.co.uk/iplayer/live/bbcone'],
-    [2,'BBC Two','BBC','https://www.bbc.co.uk/iplayer/live/bbctwo'],
-    [3,'ITV1','ITV','https://www.itv.com/hub/itv'],
-    [4,'Channel 4','Channel 4','https://www.channel4.com/now/C4'],
-    [5,'5','5','https://www.channel5.com/channels/channel-5'],
-    [6,'ITV2','ITV','https://www.itv.com/hub/itv2'],
-    [7,'ITV3','ITV','https://www.itv.com/hub/itv3'],
-    [10,'BBC Three','BBC','https://www.bbc.co.uk/iplayer/live/bbcthree'],
-    [11,'BBC Four','BBC','https://www.bbc.co.uk/iplayer/live/bbcfour'],
-    [13,'E4','Channel 4','https://www.channel4.com/now/e4'],
-    [14,'Film4','Channel 4','https://www.channel4.com/now/f4'],
-    [15,'More4','Channel 4','https://www.channel4.com/now/m4'],
-    [16,'4seven','Channel 4','https://www.channel4.com/now/4s'],
-    [21,'ITV4','ITV','https://www.itv.com/hub/itv4'],
-    [25,'5STAR','5','https://www.channel5.com/channels/5-star'],
-    [26,'5DRAMA','5','https://www.channel5.com/channels/5drama'],
-    [29,'5USA','5','https://www.channel5.com/channels/5usa'],
-    [30,'5ACTION','5','https://www.channel5.com/channels/5action'],
-    [58,'BBC ALBA','BBC','https://www.bbc.co.uk/iplayer/live/bbcalba'],
-    [301,'BBC News','BBC','https://www.bbc.co.uk/iplayer/live/bbcnews'],
-    [302,'BBC Parliament','BBC','https://www.bbc.co.uk/iplayer/live/bbcparliament'],
-    [351,'CBBC','BBC','https://www.bbc.co.uk/iplayer/live/cbbc'],
-    [352,'CBeebies','BBC','https://www.bbc.co.uk/iplayer/live/cbeebies']
+    [1,"BBC One","BBC","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [2,"BBC Two","BBC","https://www.bbc.co.uk/iplayer/live/bbctwo"],
+    [3,"ITV1","ITV","https://www.itv.com/hub/itv"],
+    [4,"Channel 4","Channel 4","https://www.channel4.com/now/C4"],
+    [5,"5","5","https://www.channel5.com/channels/channel-5"],
+    [6,"ITV2","ITV","https://www.itv.com/hub/itv2"],
+    [7,"ITV3","ITV","https://www.itv.com/hub/itv3"],
+    [10,"BBC Three","BBC","https://www.bbc.co.uk/iplayer/live/bbcthree"],
+    [11,"BBC Four","BBC","https://www.bbc.co.uk/iplayer/live/bbcfour"],
+    [13,"E4","Channel 4","https://www.channel4.com/now/e4"],
+    [14,"Film4","Channel 4","https://www.channel4.com/now/f4"],
+    [15,"More4","Channel 4","https://www.channel4.com/now/m4"],
+    [16,"4seven","Channel 4","https://www.channel4.com/now/4s"],
+    [21,"ITV4","ITV","https://www.itv.com/hub/itv4"],
+    [22,"ITV Quiz","ITV","https://www.itv.com/hub/itvbe"],
+    [25,"5STAR","5","https://www.channel5.com/channels/5-star"],
+    [26,"5DRAMA","5","https://www.channel5.com/channels/5drama"],
+    [29,"5USA","5","https://www.channel5.com/channels/5usa"],
+    [30,"5ACTION","5","https://www.channel5.com/channels/5action"],
+    [53,"BBC Scotland","BBC","https://www.bbc.co.uk/iplayer/live/bbcscotland"],
+    [58,"BBC ALBA","BBC","https://www.bbc.co.uk/iplayer/live/bbcalba"],
+    [301,"BBC News","BBC","https://www.bbc.co.uk/iplayer/live/bbcnews"],
+    [302,"BBC Parliament","BBC","https://www.bbc.co.uk/iplayer/live/bbcparliament"],
+    [351,"CBBC","BBC","https://www.bbc.co.uk/iplayer/live/cbbc"],
+    [352,"CBeebies","BBC","https://www.bbc.co.uk/iplayer/live/cbeebies"],
+    [752,"BBC One South","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [753,"BBC One East","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [754,"BBC One E Mids","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [755,"BBC One W Mids","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [756,"BBC One Yk&Li","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [757,"BBC One West","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [758,"BBC One SW","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [759,"BBC One CI","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [760,"BBC One NE&C","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [761,"BBC One NW","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [762,"BBC One Yorks","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [763,"BBC One SE","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [764,"BBC One Scotland","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [765,"BBC One Wales","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [766,"BBC One NI","BBC regions","https://www.bbc.co.uk/iplayer/live/bbcone"],
+    [768,"BBC Two Wales","BBC regions","https://www.bbc.co.uk/iplayer/live/bbctwo"],
+    [769,"BBC Two NI","BBC regions","https://www.bbc.co.uk/iplayer/live/bbctwo"]
   ];
   var ukBroadcasterSearch='',ukBroadcasterGroup='All';
   function paintUkBroadcasters(root){
@@ -7924,7 +7943,7 @@ try {
     var search=h('input',{type:'search',placeholder:'Search channels','aria-label':'Search UK broadcasters',value:ukBroadcasterSearch,
       onInput:function(e){ukBroadcasterSearch=e.target.value;draw();}});
     var group=h('select',{'aria-label':'Broadcaster',onChange:function(e){ukBroadcasterGroup=e.target.value;draw();}},
-      ['All','BBC','ITV','Channel 4','5'].map(function(name){return h('option',{value:name,selected:name===ukBroadcasterGroup,text:name==='All'?'All broadcasters':name==='5'?'Channel 5':name});}));
+      ['All'].concat(Array.from(new Set(ukBroadcasters.map(function(row){return row[2];})))).map(function(name){return h('option',{value:name,selected:name===ukBroadcasterGroup,text:name==='All'?'All broadcasters':name==='5'?'Channel 5':name==='BBC regions'?'BBC regions':name});}));
     var cards=h('div',{className:'uk-broadcaster-grid'}),message=h('p',{className:'muted',role:'status'});
     function channelKey(name){return String(name||'').toLowerCase().replace(/\s*\((?:\d{3,4}p|hd|sd|720p|1080p)\)\s*/gi,' ').replace(/\b(?:hd|sd)\b/gi,'').replace(/[^a-z0-9]/g,'');}
     function draw(){
@@ -7944,7 +7963,7 @@ try {
           h('h3',{text:row[1]}),
           h('p',{className:'muted',text:current&&current.title?'Guide: '+current.title:'Programme information unavailable'}),
           h('a',{className:'btn primary',href:row[3],target:'_blank',rel:'noopener noreferrer',
-            text:'Open '+(row[2]==='BBC'?'BBC iPlayer':row[2]==='ITV'?'ITVX':row[2]==='5'?'5':'Channel 4')+' ↗',
+            text:'Open '+(row[2]==='BBC'||row[2]==='BBC regions'?'BBC iPlayer':row[2]==='ITV'?'ITVX':row[2]==='5'?'5':row[2])+' ↗',
             'aria-label':'Open '+row[1]+' in official broadcaster player'})
         ]));
       });
@@ -7952,7 +7971,7 @@ try {
     }
     root.replaceChildren(h('section',{className:'live-hero page-hero'},[
       h('div',{className:'live-hero-copy'},[h('div',{className:'eyebrow',text:'Live · UK'}),h('h1',{text:'UK broadcasters'}),
-        h('p',{text:'Open live channels in their official broadcaster players. Sign in there if requested.'})])
+        h('p',{text:'Open channels in their official broadcaster players. Sign in there if requested. Regional BBC links open the main player, where you may need to select your region.'})])
     ]),h('section',{className:'uk-broadcaster-section'},[
       h('div',{className:'row-actions'},[search,group]),message,cards,
       h('p',{className:'muted'},[h('a',{href:'https://www.freely.co.uk/tv-guide',target:'_blank',rel:'noopener noreferrer',text:'Open Freely TV guide ↗'})])
