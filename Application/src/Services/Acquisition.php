@@ -114,9 +114,9 @@ class Acquisition {
             $now = time();
             rewind($lock);
             $last = (int)trim((string)stream_get_contents($lock));
-            if ($last > $now - 300) return ['ok' => true, 'started' => false, 'reason' => 'Cooldown'];
+            if ($last > $now - 30) return ['ok' => true, 'started' => false, 'reason' => 'Cooldown'];
             // This timestamp is shared by all clients and survives PHP worker restarts.
-            // Reserve the next five minutes even if the queue or CLI is unavailable.
+            // Reserve the next check across concurrent viewers.
             rewind($lock);
             ftruncate($lock, 0);
             fwrite($lock, (string)$now);
@@ -139,6 +139,18 @@ class Acquisition {
             }
             if (!$due) return ['ok' => true, 'started' => false, 'reason' => 'Nothing due'];
             try {
+                // Web PHP is available on installations without a PHP CLI.
+                // Finish the response before contacting RSS providers.
+                if (PHP_SAPI !== 'cli' && function_exists('fastcgi_finish_request')) {
+                    register_shutdown_function(static function () {
+                        @fastcgi_finish_request();
+                        ignore_user_abort(true);
+                        @set_time_limit(0);
+                        try { self::processPendingSearches(['limit' => 2]); }
+                        catch (Throwable $e) { error_log('Vaultcast acquisition search failed.'); }
+                    });
+                    return ['ok' => true, 'started' => true];
+                }
                 Maintenance::start('acquisition-tick', 'automatic');
                 return ['ok' => true, 'started' => true];
             } catch (\Throwable $e) {
@@ -1616,6 +1628,16 @@ class Acquisition {
                 $q[$i] = $entry;
                 Store::set('acquire_queue', $q);
                 continue;
+            }
+            // The Node catalogue worker checks Stalker first. If Node is down,
+            // allow RSS after a grace period so requests can still make progress.
+            if (!empty($entry['show']) && isset($entry['season'], $entry['episode']) && empty($entry['provider_checked'])) {
+                $created = strtotime((string)($entry['created_at'] ?? '')) ?: time();
+                if (time() - $created < 180) continue;
+                $entry['provider_checked'] = true;
+                $entry['message'] = 'Stalker check unavailable; using RSS fallback';
+                $q[$i] = $entry;
+                Store::set('acquire_queue', $q);
             }
             // Entries without actionable work must not consume the search budget.
             if ($query === '') {

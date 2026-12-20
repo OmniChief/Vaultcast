@@ -10381,7 +10381,7 @@ try {
   }
 
   function fetchMissingShow(showKey, season){
-    confirmDialog('Schedule acquisition of all missing episodes'+(season!=null?(' in season '+season):'')+'? Future episodes will wait for their release date.', { okText:'Schedule missing' }).then(function(ok){
+    confirmDialog('Check streaming first, then schedule RSS for missing episodes'+(season!=null?(' in season '+season):'')+'? Future episodes will wait for their release date.', { okText:'Schedule missing' }).then(function(ok){
       if (!ok) return;
       var body = {};
       if (season != null) body.season = season;
@@ -19078,11 +19078,14 @@ function viewCollectionDetail(){
     return j;
   }).catch(function(){ return null; });
   meP.then(enhanceFirstPage);
-  // One non-blocking check per app load; the server enforces one global
-  // five-minute cooldown across all viewers before reading the queue.
+  // Drive due acquisition searches even on installations without PHP CLI.
   meP.then(function(me){
-    if (!me || !me.ok || !me.user || state._guest || inViewingPage()) return;
-    api('/downloads/tick', { method:'POST', body:{} }).catch(function(){ /* Acquisition is optional. */ });
+    if (!me || !me.ok || !me.user || state._guest) return;
+    var tick = function(){
+      api('/downloads/tick', { method:'POST', body:{} }).catch(function(){});
+    };
+    tick();
+    setInterval(tick, 60000);
   });
   meP.then(function(){ if (!inViewingPage()) startConvertNotifPoll(); });
   registerSW();

@@ -96,6 +96,7 @@ function passwordWork(bcrypt, password, hash) {
 module.exports = function mountAccount(app, express, root) {
   const db = database(root);
   const downloads = require('../Workers/stalker-download').start(db, root);
+  require('../Workers/acquisition-provider-first').start(db, root);
   const stalker = require('../Workers/stalker-clock')(root, db);
   const route = '/application';
   const version = readFile(join(root, 'VERSION'), 'utf8').then(text => text.trim()).catch(() => '');
