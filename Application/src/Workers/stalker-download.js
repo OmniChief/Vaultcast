@@ -12,6 +12,7 @@ const { locksAvailable, lockFile } = require('./file-lock');
 const { documents, enabled, parse, sha, now } = require('../NodeApp/account-data');
 const { StalkerProvider, atomicJson, phpJson, configHash } = require('../NodeApp/stalker-provider');
 const { cached } = require('../NodeApp/profile-policy');
+const { documentName, createLimiter } = require('./download-rate');
 
 const active = status => ['queued', 'downloading'].includes(status);
 const validId = id => typeof id === 'string' && /^[a-f0-9]{24}$/.test(id);
@@ -62,7 +63,7 @@ async function patchJob(db, directory, id, patch) {
   });
 }
 
-async function fetchMedia(provider, url, target, limit, signal, fresh = false) {
+async function fetchMedia(provider, url, target, limit, signal, fresh = false, limiter = null) {
   if (!fresh && (await stat(target).catch(() => null))?.isFile()) {
     return (await readFile(target + '.part.json', 'utf8').then(JSON.parse).catch(() => null))?.final_url ?? url;
   }
@@ -110,9 +111,14 @@ async function fetchMedia(provider, url, target, limit, signal, fresh = false) {
           const cap = new Transform({ transform(chunk, encoding, done) {
             received += chunk.length;
             if (start + received > limit) return done(Object.assign(new Error('This provider video exceeds the offline download size limit.'), { permanent: true }));
-            if (Date.now() - metadataAt < 1000) return done(null, chunk);
-            metadataAt = Date.now();
-            progress().then(() => done(null, chunk), done);
+            (async () => {
+              if (limiter) await limiter.consume(chunk.length, signal);
+              if (Date.now() - metadataAt >= 1000) {
+                metadataAt = Date.now();
+                await progress();
+              }
+              return chunk;
+            })().then(data => done(null, data), done);
           } });
           await pipeline(response, cap, fs.createWriteStream(partial, { flags: start ? 'a' : 'w', mode: 0o600 }), { signal });
           if (!received || length && received !== length || total && start + received !== total) throw new Error('Provider stopped before the download was complete. Partial files are kept; use Retry.');
@@ -132,10 +138,10 @@ async function fetchMedia(provider, url, target, limit, signal, fresh = false) {
   throw last;
 }
 
-async function playlist(provider, url, folder, signal, update, depth = 0) {
+async function playlist(provider, url, folder, signal, update, limiter, depth = 0) {
   if (depth > 4) throw new Error('Too many nested playlists.');
   const path = join(folder, 'manifest-' + depth);
-  url = await fetchMedia(provider, url, path, 4 * 1024 * 1024, signal, true);
+  url = await fetchMedia(provider, url, path, 4 * 1024 * 1024, signal, true, limiter);
   const text = await readFile(path, 'utf8');
   if (!text.trimStart().startsWith('#EXTM3U') || text.includes('{$')) throw new Error('Unsupported provider playlist.');
   const lines = text.split(/\r?\n/).map(line => line.trim());
@@ -145,7 +151,7 @@ async function playlist(provider, url, folder, signal, update, depth = 0) {
     if (line.startsWith('#EXT-X-STREAM-INF:')) bandwidth = Number(/(?:^|,)BANDWIDTH=(\d+)/.exec(line.slice(18))?.[1] ?? 1);
     else if (bandwidth && line && !line.startsWith('#')) { variants.push({ bandwidth, url: new URL(line, url).href }); bandwidth = 0; }
   }
-  if (variants.length) return playlist(provider, variants.sort((a,b) => b.bandwidth - a.bandwidth)[0].url, folder, signal, update, depth + 1);
+  if (variants.length) return playlist(provider, variants.sort((a,b) => b.bandwidth - a.bandwidth)[0].url, folder, signal, update, limiter, depth + 1);
   if (!text.includes('#EXT-X-ENDLIST')) throw new Error('This is a continuous stream, not downloadable VOD.');
   const output = [], segments = [], signatures = [];
   let duration = '', expected = 0;
@@ -160,7 +166,7 @@ async function playlist(provider, url, folder, signal, update, depth = 0) {
         const match = /URI="([^"]+)"/.exec(line);
         if (!match) throw new Error('Invalid playlist resource.');
         const resource = new URL(match[1], url).href, name = 'resource-' + sha(resource);
-        await fetchMedia(provider, resource, join(folder, name), 64 * 1024 * 1024, signal);
+        await fetchMedia(provider, resource, join(folder, name), 64 * 1024 * 1024, signal, false, limiter);
         line = line.replace(match[0], 'URI="' + name + '"');
       }
       output.push(line); continue;
@@ -177,7 +183,7 @@ async function playlist(provider, url, folder, signal, update, depth = 0) {
   await writeFile(signaturePath, signature, { mode: 0o600 });
   await update({ is_hls: true, segments_total: segments.length, segments_done: 0 });
   for (let index = 0; index < segments.length; index++) {
-    await fetchMedia(provider, segments[index], join(folder, 'segment-' + index), 512 * 1024 * 1024, signal);
+    await fetchMedia(provider, segments[index], join(folder, 'segment-' + index), 512 * 1024 * 1024, signal, false, limiter);
     await update({ segments_done: index + 1 });
   }
   const local = join(folder, 'offline.m3u8');
@@ -231,6 +237,7 @@ async function run(db, root, directory, job) {
   const signal = controller.signal;
   const update = patch => patchJob(db, directory, id, patch);
   let monitoring = false, pending = Promise.resolve();
+  const limiter = createLimiter();
   async function check() {
     if (await stat(join(folder, 'cancel')).catch(() => null) || await stat(join(directory, id + '.delete')).catch(() => null)) {
       throw new Error('Download cancelled. Partial media was preserved.');
@@ -251,12 +258,17 @@ async function run(db, root, directory, job) {
   const monitor = setInterval(() => {
     if (monitoring) return;
     monitoring = true;
-    pending = check().then(() => update({})).catch(error => controller.abort(error)).finally(() => { monitoring = false; });
+    pending = check().then(async () => {
+      const prefs = await db.run(pool => documents(pool, [documentName]));
+      limiter.setRate(prefs[documentName]?.mib_per_second ?? 0);
+      return update({});
+    }).catch(error => controller.abort(error)).finally(() => { monitoring = false; });
   }, 5000);
   try {
     await ownedDirectory(folder);
     await check();
-    const docs = await db.run(pool => documents(pool, ['settings', 'live_iptv']));
+    const docs = await db.run(pool => documents(pool, ['settings', 'live_iptv', documentName]));
+    limiter.setRate(docs[documentName]?.mib_per_second ?? 0);
     const settings = docs.settings ?? {};
     if (!enabled(settings.features?.live) || !enabled(settings.features?.downloads)) throw new Error('Live or downloads have been disabled.');
     const feed = docs.live_iptv?.feeds?.find(feed => feed.type === 'stalker' && feed.id === job.feed && enabled(feed.enabled));
@@ -290,7 +302,7 @@ async function run(db, root, directory, job) {
       url = await provider.resolve(job.item_id, job.item);
       signal.throwIfAborted();
       await update({ stage: 'Downloading from provider' });
-      url = await fetchMedia(provider, url, source, 20 * 1024 ** 3, signal);
+      url = await fetchMedia(provider, url, source, 20 * 1024 ** 3, signal, false, limiter);
     }
     const handle = await open(source, 'r');
     const head = Buffer.alloc(16);
@@ -298,7 +310,7 @@ async function run(db, root, directory, job) {
     if (head.toString('utf8').trimStart().startsWith('#EXTM3U')) {
       if (!url) url = await provider.resolve(job.item_id, job.item);
       await update({ is_hls: true, stage: 'Downloading stream segments' });
-      ({ source, expected } = await playlist(provider, url, folder, signal, update));
+      ({ source, expected } = await playlist(provider, url, folder, signal, update, limiter));
     }
     signal.throwIfAborted();
     const partial = join(folder, 'video.part.mkv'), destination = join(folder, 'video.mkv');

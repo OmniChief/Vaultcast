@@ -7869,6 +7869,30 @@ try {
     root.replaceChildren(h('h1',{text:'Xtream Codes'}),h('p',{className:'muted',text:'Live TV, movies and series from your connected providers.'}),h('div',{className:'row-actions'},[feed,kind,category,h('button',{className:'btn',text:'Refresh',onClick:function(){reset(true);}}),can('iptv_manage')?h('button',{className:'btn',text:'Settings',onClick:function(){openSettings('live-xtream');}}):null]),search,back,status,player,guide,results,h('div',{className:'row-actions'},[previous,next]));
     liveApi('xtream_connections').then(function(data){if(!root.isConnected)return;(data.connections||[]).filter(function(c){return c.enabled;}).forEach(function(c){feed.appendChild(h('option',{value:c.id,text:c.name}));});reset();}).catch(fail);
   }
+  function stalkerDownloadSettings(host){
+    var speed=h('input',{type:'number',min:'0',max:'1024',step:'any',value:'0',inputmode:'decimal'});
+    var message=h('p',{className:'muted',role:'status',text:'Loading download speed…'});
+    var save=h('button',{className:'btn primary',type:'button',text:'Save speed limit',disabled:true,onClick:function(){
+      var value=Number(speed.value);
+      if(speed.value.trim()===''||!Number.isFinite(value)||value<0||value>1024||(value>0&&value<0.1)){
+        message.className='bad';message.textContent='Enter 0 for unlimited or 0.1–1024 MiB/s.';return;
+      }
+      save.disabled=true;
+      stalkerPost('stalker_updates',{operation:'save_download_settings',mib_per_second:value}).then(function(){
+        message.className='muted';message.textContent=value?'Download limit saved. Active downloads pick it up within a few seconds.':'Unlimited download speed saved.';
+      }).catch(function(error){message.className='bad';message.textContent=error.message;}).finally(function(){save.disabled=false;});
+    }});
+    var card=h('div',{className:'settings-card stack'},[
+      h('h3',{text:'Streaming download speed'}),
+      h('label',{className:'stack'},['Maximum speed (MiB/s)',speed]),
+      h('p',{className:'muted',text:'Applies to Stalker and streaming downloads to the server. Enter 0 for unlimited.'}),
+      save,message
+    ]);
+    host.appendChild(card);
+    stalkerPost('stalker_updates',{operation:'download_settings'}).then(function(result){
+      speed.value=String(result.mib_per_second||0);save.disabled=false;message.textContent='';
+    }).catch(function(error){message.className='bad';message.textContent=error.message;});
+  }
   function paintStalkerSettings(host){
     var owner=state.user&&state.user.id;
     host.replaceChildren(pendingContent());
@@ -7919,7 +7943,7 @@ try {
           h('button',{className:'btn danger',text:'Remove',onClick:function(){if(!confirm('Remove '+connection.name+'?'))return;stalkerPost('stalker_manage',{operation:'remove',id:connection.id}).then(function(){try{localStorage.removeItem(expiryStorageKey(connection.id));}catch(ignore){}if(host.isConnected)paintStalkerSettings(host);}).catch(showError);}})
         ])]));
       });
-      edit();stalkerCatalogueSettings(host,result.connections||[]);stalkerFolderSettings(host,result.connections||[]);stalkerUpdateSettings(host,result.connections||[]);
+      edit();stalkerDownloadSettings(host);stalkerCatalogueSettings(host,result.connections||[]);stalkerFolderSettings(host,result.connections||[]);stalkerUpdateSettings(host,result.connections||[]);
       if(state.user&&state.user.role==='admin'){
         var diagnosticsHost=h('div'),diagnostics=h('details',{className:'settings-card'},[h('summary',{text:'Stalker diagnostics & exports'}),diagnosticsHost]),diagnosticsBrowser=null,diagnosticsLoading=false;
         host.appendChild(diagnostics);

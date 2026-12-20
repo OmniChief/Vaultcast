@@ -390,6 +390,16 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
         response.locals.mutationStarted=true;
         return async () => {
           try {
+            if(action==='stalker_updates' && ['download_settings','save_download_settings'].includes(request.body?.operation)) {
+              const { documentName, validRate } = require('../Workers/download-rate');
+              if(request.body.operation==='save_download_settings') {
+                const rate=request.body.mib_per_second;
+                if(!validRate(rate)) return response.status(422).json({ok:false,error:'Enter 0 for unlimited or a speed from 0.1 to 1024 MiB/s.'});
+                await require('./stalker-store').save(pool,documentName,{mib_per_second:rate});
+              }
+              const prefs=await documents(pool,[documentName]);
+              return response.json({ok:true,mib_per_second:prefs[documentName]?.mib_per_second??0});
+            }
             if(action==='stalker_updates')return response.json(await stalker.updates(request.body??{},user.id));
             await stalker.catalogueControl(request.body??{});
             request.params.action='stalker_catalogue_status';
