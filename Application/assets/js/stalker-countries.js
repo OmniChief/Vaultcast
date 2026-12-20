@@ -255,7 +255,8 @@ window.VaultcastStalkerCountries=function(host,options){
   var h=options.h,active=false,serial=0,country=(options.saved||{}).country||'GB';
   var genre=(options.saved||{}).genre||'General',view=(options.saved||{}).view||'guide';
   var feeds=[],folders=[],failures=[],channels=[],sourcePages={},pageInventory=[],guideByChannel={},guideLogos={},guideFetched={},guideFetchedAt={};
-  var selectedProgramme=null;
+  var selectedProgramme=null,detailDialog=null;
+  function closeDetails(){if(detailDialog&&hero&&hero.isConnected)detailDialog.close();detailDialog=null;}
   var selected=null,loading=false,guideBusy=false,guideRefreshPending=false,guideForceRefresh=false,refreshChannels=false,search='',chosen='',offset=0,body,status,list,hero,summary,more,guideButton;
   var overrides={},favourites=[],onlyFavourites=false,clockTimer=null,cache=new Map();
   var preference='vaultcast-stalker-live-favourites-'+options.owner;
@@ -310,7 +311,7 @@ window.VaultcastStalkerCountries=function(host,options){
     if(!active)return;guideConnectionAt=Date.now();guideFetched={};guideFetchedAt={};
     cache.forEach(function(saved){saved.guideFetched={};saved.guideFetchedAt={};});requestGuide();
   }
-  function stop(){snapshot();active=false;serial++;loading=false;guideBusy=false;clearInterval(clockTimer);window.removeEventListener('online',reconnectGuide);}
+  function stop(){closeDetails();snapshot();active=false;serial++;loading=false;guideBusy=false;clearInterval(clockTimer);window.removeEventListener('online',reconnectGuide);}
   function plain(value){return Array.isArray(value)?value.filter(function(x){return typeof x==='string';}).join(' · '):typeof value==='string'||typeof value==='number'?String(value):'';}
   function normal(raw){
     var value=String(raw||'').normalize('NFKC').trim();
@@ -381,14 +382,16 @@ window.VaultcastStalkerCountries=function(host,options){
   function star(item){var b=h('button',{type:'button',className:'btn ghost','aria-pressed':String(favourite(item)),'aria-label':(favourite(item)?'Remove favourite ':'Favourite ')+item.name,text:favourite(item)?'★':'☆'});b.onclick=function(){var id=favouriteId(item);favourites=favourites.filter(function(x){return x!==id;});if(b.getAttribute('aria-pressed')!=='true')favourites.push(id);try{localStorage.setItem(preference,JSON.stringify(favourites.slice(-500)));}catch(ignore){}paint();};return b;}
   function visibleChannels(all){return (all||groupedChannels()).filter(function(item){if(onlyFavourites&&!favourite(item))return false;if(!search)return true;var p=programmeInfo(item).current;return [item.name,p&&p.title,p&&p.description,p&&credits(p)].filter(Boolean).join(' ').toLocaleLowerCase().includes(search.toLocaleLowerCase());});}
   function showFeature(item,programme){
+    closeDetails();
     hero.replaceChildren();if(!item){hero.hidden=true;return;}hero.hidden=false;chosen=key(item);var epg=programmeInfo(item),p=programme||epg.current;selectedProgramme=programme||null;
-    var watch=h('button',{type:'button',className:'btn primary',text:'▶ Watch live',onClick:function(){play(item,watch);}});
-    var details=h('details',{className:'stalker-tv-source-options'},[h('summary',{text:'Quality & connections · '+item.sources.length}),h('div',{className:'stalker-tv-source-list'},item.sources.map(function(s){var b=h('button',{type:'button',className:'btn ghost',text:s.quality+' · '+s.connection,onClick:function(){play(item,b,s);}});return b;}))]);
+    var watch=h('button',{type:'button',className:'btn primary',text:'▶ Watch live',onClick:function(){closeDetails();play(item,watch);}});
+    var details=h('details',{className:'stalker-tv-source-options'},[h('summary',{text:'Quality & connections · '+item.sources.length}),h('div',{className:'stalker-tv-source-list'},item.sources.map(function(s){var b=h('button',{type:'button',className:'btn ghost',text:s.quality+' · '+s.connection,onClick:function(){closeDetails();play(item,b,s);}});return b;}))]);
     var copy=h('div',{className:'stalker-tv-feature-copy'},[h('div',{className:'stalker-tv-kicker'},[logo(item),h('span',{text:item.name+(p?' · '+time(p.start)+'–'+time(p.end):'')})]),h('h2',{text:p?p.title:item.name}),metadata(p),h('p',{text:p&&p.description||'Programme information is not currently available. You can still watch this channel.'}),credits(p)?h('p',{className:'muted stalker-tv-credits',text:credits(p)}):null,h('div',{className:'row-actions'},[watch,star(item)]),details]);
     var art=p&&image(p.poster,p.title,'stalker-tv-feature-poster');hero.append(copy);if(art)hero.append(art);
     var schedule=h('details',{className:'stalker-tv-schedule'},[h('summary',{text:'Programme schedule & information'})]);
     programmes(item).filter(function(entry){return entry.end>Date.now()/1000;}).slice(0,30).forEach(function(entry){schedule.appendChild(h('article',{},[h('strong',{text:time(entry.start)+' · '+entry.title}),metadata(entry),entry.description?h('p',{text:entry.description}):null,credits(entry)?h('small',{text:credits(entry)}):null,h('small',{className:'muted',text:'Guide: '+(entry.source==='freeview'?'Freeview EPG':entry.source==='open-epg'?'Open EPG':'Provider')})]));});
     if(!schedule.querySelector('article'))schedule.appendChild(h('p',{text:'No matching programme listings yet.'}));hero.append(schedule);
+    if(options.details)detailDialog=options.details(hero);
   }
   function paint(){
     if(!list||!selected)return;
@@ -405,7 +408,7 @@ window.VaultcastStalkerCountries=function(host,options){
       list.appendChild(options.guide(guideItems,function(id,programme){
         var item=items.find(function(entry){return key(entry)===id;});if(!item)return;
         showFeature(item,programme||null);
-        hero.scrollIntoView({block:'nearest'});
+
       }));
       var scroll=list.querySelector('.guide-scroll');if(scroll)scroll.scrollLeft=left;
       if(focusKey&&focusedRow){
@@ -424,7 +427,7 @@ window.VaultcastStalkerCountries=function(host,options){
         h('span',{className:'stalker-tv-programme-label',text:offset?'Later':'Now'}),h('strong',{text:p?p.title:'Programme information unavailable'}),p?h('small',{className:'muted',text:time(p.start)+'–'+time(p.end)}):null,metadata(p),p&&p.description?h('p',{className:'stalker-tv-synopsis',text:p.description}):null,credits(p)?h('small',{className:'muted stalker-tv-credits',text:credits(p)}):null
       ]);
       if(p&&!offset){var progress=h('div',{className:'stalker-tv-progress','aria-hidden':'true'}),fill=h('span');fill.style.width=Math.max(0,Math.min(100,100*(Date.now()/1000-p.start)/(p.end-p.start)))+'%';progress.appendChild(fill);select.appendChild(progress);}
-      var watch=h('button',{type:'button',className:'btn',text:'Watch',onClick:function(){play(item,watch);}});
+      var watch=h('button',{type:'button',className:'btn',text:'Watch',onClick:function(){closeDetails();play(item,watch);}});
       list.appendChild(h('article',{className:'stalker-tv-channel','data-channel':key(item)},[h('div',{className:'stalker-tv-channel-name'},[logo(item),h('strong',{text:item.name})]),select,h('div',{className:'stalker-tv-next'},[h('span',{className:'stalker-tv-programme-label',text:'Next'}),h('strong',{text:epg.next?epg.next.title:'Listings unavailable'}),epg.next?h('small',{text:time(epg.next.start)+'–'+time(epg.next.end),className:'muted'}):null]),h('div',{className:'row-actions stalker-tv-watch'},[watch,star(item)])]));
     });
     }
@@ -441,7 +444,7 @@ window.VaultcastStalkerCountries=function(host,options){
     more.hidden=!hasPages||loading;
     more.textContent=!channels.length&&failures.length?'Retry loading channels':'Load more channels';
     guideButton.disabled=guideBusy||guideRefreshPending||!pageInventory.length;guideButton.textContent=guideBusy||guideRefreshPending?'Refreshing EPG…':'Refresh EPG';
-    if(!hero.querySelector('details[open]')&&!hero.contains(focused)){var selectedItem=items.find(function(item){return key(item)===chosen;});showFeature(selectedItem||items[0],selectedItem?selectedProgramme:null);}
+
     if(view!=='guide'&&focusKey&&focusIndex>=0){var row=Array.from(list.querySelectorAll('[data-channel]')).find(function(el){return el.getAttribute('data-channel')===focusKey;});var target=row&&row.querySelectorAll('button')[focusIndex];if(target)target.focus({preventScroll:true});}
   }
   function shell(){
@@ -465,7 +468,7 @@ window.VaultcastStalkerCountries=function(host,options){
     var layouts=h('div',{className:'row-actions'});['guide','cards'].forEach(function(value){layouts.appendChild(h('button',{type:'button',className:'btn '+(view===value?'primary':'ghost'),'aria-pressed':String(view===value),text:value==='guide'?'TV guide':'Browse',onClick:function(){view=value;if(view==='guide'){offset=0;selectedProgramme=null;}remember();shell();paint();}}));});
     var fav=h('button',{type:'button',className:'btn ghost',text:onlyFavourites?'★ Favourites':'☆ Favourites','aria-pressed':String(onlyFavourites),onClick:function(){onlyFavourites=!onlyFavourites;fav.setAttribute('aria-pressed',String(onlyFavourites));fav.textContent=onlyFavourites?'★ Favourites':'☆ Favourites';paint();}});layouts.appendChild(fav);
     var when=h('select',{'aria-label':'Programme time'});[[0,'On now'],[3600,'In 1 hour'],[7200,'In 2 hours'],[10800,'In 3 hours']].forEach(function(pair){when.appendChild(h('option',{value:pair[0],selected:offset===pair[0],text:pair[1]}));});when.onchange=function(){offset=Number(when.value);paint();};if(view==='cards')layouts.appendChild(when);
-    hero=h('section',{className:'stalker-tv-feature',hidden:true,'aria-label':'Selected programme'});summary=h('p',{className:'muted',role:'status'});list=h('div');
+    hero=h('section',{className:'stalker-tv-feature','aria-label':'Selected programme'});summary=h('p',{className:'muted',role:'status'});list=h('div');
     more=h('button',{type:'button',className:'btn',text:'Load more channels',onClick:function(){loadChannels();}});
     guideButton=h('button',{type:'button',className:'btn ghost',text:'Refresh EPG',onClick:refreshEpg});
     var sources=h('details',{className:'stalker-tv-provider-settings'},[h('summary',{text:'Provider folders & country corrections'})]);
@@ -473,7 +476,10 @@ window.VaultcastStalkerCountries=function(host,options){
       if(!sources.open||sources.childElementCount>1)return;
       sourcesFor(genre).forEach(function(f){var choose=h('select',{'aria-label':'Country for '+f.name+' on '+f.connection});Object.keys(countries).sort().concat(['ZZ']).forEach(function(code){choose.appendChild(h('option',{value:code,selected:code===f.country,text:name(code)}));});choose.onchange=function(){overrides[folderKey(f)]=choose.value;f.country=choose.value;try{localStorage.setItem('vaultcast-stalker-country-overrides-'+options.owner,JSON.stringify(overrides));}catch(ignore){}cache.clear();selected=null;openGenre(genre);};sources.appendChild(h('label',{},[h('span',{text:f.name+' · '+f.connection}),choose]));});
     };
-    body.append(h('div',{className:'stalker-tv-heading'},[h('div',{},[h('span',{className:'eyebrow',text:name(country)+' · Live TV'}),h('h2',{text:genreName(genre)})]),find]),h('div',{className:'stalker-tv-toolbar'},[layouts,guideButton]),status,hero,summary,list,h('div',{className:'row-actions'},[more]),sources);
+    var controls=h('details',{className:'stalker-tv-options'},[h('summary',{text:'Guide options'}),find,h('div',{className:'stalker-tv-toolbar'},[layouts,guideButton]),sources]);
+    navigation.appendChild(controls);
+    body.append(status,list,h('div',{className:'row-actions'},[more]));
+    if(options.placeSections)options.placeSections(navigation);
     host.append(navigation,body);status.textContent=failures.join(' · ');
   }
   function snapshot(){if(selected)cache.set(selected.country+'|'+selected.genre,{channels:channels,sourcePages:sourcePages,pageInventory:pageInventory,guideByChannel:guideByChannel,guideLogos:guideLogos,guideFetched:guideFetched,guideFetchedAt:guideFetchedAt,search:search,chosen:chosen});if(cache.size>8)cache.delete(cache.keys().next().value);}

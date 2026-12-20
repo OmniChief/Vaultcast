@@ -3522,3 +3522,16 @@ html.tv-remote-device .player-overlay.stalker-library-player.bar-idle .player-ba
 .stalker-cam-badge{position:absolute;top:8px;right:8px;z-index:3;display:grid;place-items:center;width:30px;height:26px;border-radius:7px;background:#151a24e8;border:1px solid #ffffff55;color:#ffe0a0;pointer-events:none}
 .stalker-cam-badge svg{width:19px;height:19px}
 .stalker-vod-poster-frame{display:block;width:100%;position:relative;isolation:isolate}
+
+/* Keep the Stalker guide and line-up at the top of the page. */
+.stalker-tv-options,.stalker-tv-sections{border-top:1px solid var(--border);padding-top:10px;min-width:0}
+.stalker-tv-options>summary,.stalker-tv-sections>summary{cursor:pointer;color:var(--muted);padding:5px 0}
+.stalker-tv-options>input{width:100%;margin-top:10px;min-width:0}
+.stalker-tv-options .stalker-tv-toolbar{margin:10px 0}
+.stalker-tv-options .row-actions,.stalker-tv-sections .tabs{flex-wrap:wrap}
+.stalker-tv-sections .tabs{margin:8px 0;gap:5px}
+.stalker-tv-feature{margin:0;display:block}
+.stalker-tv-feature .stalker-tv-feature-poster{max-height:220px;width:100%;object-fit:contain}
+.stalker-tv-feature-copy{padding:16px}
+.stalker-tv-content>.guide-scroll,.stalker-tv-list .guide-scroll{margin:0;max-height:75vh;overflow:auto}
+.stalker-tv-list .g-head{position:sticky;top:0;z-index:5;background:var(--bg2)}
