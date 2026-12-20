@@ -42,7 +42,6 @@ function portalKey(feed) {
 module.exports = function catalogueWorker(db, root) {
   const library = libraryWriter(db.services().decode);
   const lastJob = new Map();
-  const bulkUnavailable = new Set();
   const dirtyFilters = new Set();
   // Keep MariaDB writes serialized on small NAS installations. Provider I/O
   // happens outside this queue, so it still runs across all distinct portals.
@@ -147,50 +146,11 @@ module.exports = function catalogueWorker(db, root) {
         }
         if (Number(folder.next_page) > 10000) throw new Error('Folder page safety limit reached.');
         const params = { sortby: 'name', category: folder.folder_id, search: '' };
-        const bulkKey = configHash(feed) + '/' + job.kind;
-        let result;
-        // Ask for the provider's entire declared folder in one response. A
-        // resumed folder already has its total; a new one needs a size probe.
-        // Keep existing checkpoints unless the full response can be verified.
-        if (!bulkUnavailable.has(bulkKey)) {
-          try {
-            let total = folder.total == null ? null : Number(folder.total);
-            let candidate;
-            if (total == null) {
-              candidate = page(await client.call(job.kind, 'get_ordered_list', {
-                ...params, p: 0, max_page_items: 1000,
-              }));
-              total = candidate.total;
-            }
-            if (total > 0 && (!candidate || candidate.rows.length !== total))
-              candidate = page(await client.ordered(job.kind, { ...params, max_page_items: total }, 1, page));
-            if (candidate && total > 0 && candidate.total === total && candidate.rows.length === total) {
-              const seen = await database(pool => q(pool,
-                'SELECT item_id FROM vaultcast_stalker_folder_items WHERE feed_id=? AND kind=? AND generation=? AND folder_id=?',
-                [...key(job), folder.folder_id]));
-              const ids = new Set(candidate.rows.map(row => String(row.id)));
-              if (seen.length === Number(folder.processed) && seen.every(row => ids.has(String(row.item_id)))) {
-                const existing = new Set(seen.map(row => String(row.item_id)));
-                result = { total, rows: candidate.rows.filter(row => !existing.has(String(row.id))) };
-              }
-            }
-            if (!result) bulkUnavailable.add(bulkKey);
-          } catch (error) {
-            if (client.signal?.aborted || error.retryAt || (error.authentication && !error.emptyReply)) throw error;
-            if (error.status && ![400,404,405,413,416,422,501].includes(error.status) &&
-                !/exceeds the size limit/.test(error.message)) throw error;
-            bulkUnavailable.add(bulkKey);
-          }
-        }
-        let pages = 1;
-        if (!result) {
-          const window = await client.orderedWindow(job.kind, params, Number(folder.next_page), page, Number(folder.processed));
-          pages = window.pages.length;
-          result = {
-            total: window.pages[0].total,
-            rows: window.pages.flatMap(part => part.rows),
-          };
-        }
+        // Bound each fetch and checkpoint to eight provider pages. Publish the
+        // staged rows before fetching the next window.
+        const window = await client.orderedWindow(job.kind, params, Number(folder.next_page), page, Number(folder.processed));
+        const pages = window.pages.length;
+        let result = { total: window.pages[0].total, rows: window.pages.flatMap(part => part.rows) };
         // Some portals change their page numbering after the initial probe.
         // Recover only from an alternate page containing entirely unseen IDs.
         const already = Number(folder.processed);
