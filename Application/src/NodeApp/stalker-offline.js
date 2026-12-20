@@ -288,7 +288,8 @@ async function enqueueOffline(pool, root, feed, body, viewer) {
 
 async function enqueueOfflineSteps(pool, root, feed, body, viewer, setStage) {
   if (typeof body.id !== 'string' || !body.id || body.id.length > 512 || /[\x00-\x1f]/.test(body.id)) return { error: 'Invalid provider title.' };
-  const item = await itemEntry(pool, root, feed, body.id);
+  const entry = await itemEntry(pool, root, feed, body.id);
+  const item = entry ? { ...entry, ...(entry.metadata || {}) } : null;
   if (!item?.cmd) return { error: 'Refresh the provider catalogue and select the title again.' };
   const clean = (value, limit) => Array.from(String(value ?? '').replace(/<[^>]*>/g, '').replace(/[\x00-\x1f\x7f]/g, ' ').trim()).slice(0, limit).join('');
   if (!item.showName && typeof body.showName === 'string') item.showName = clean(body.showName, 200);
@@ -304,7 +305,7 @@ async function enqueueOfflineSteps(pool, root, feed, body, viewer, setStage) {
     setStage('TMDB matching');
     const [matches] = await pool.execute(
       "SELECT c.id FROM vaultcast_stalker_offers o JOIN vaultcast_stalker_library c ON c.id=o.catalogue_id WHERE o.feed_id=? AND o.kind=? AND o.item_id=? AND o.config=? AND o.available=1 LIMIT 1",
-      [feed.id, vod ? 'vod' : 'series', (vod || series)[1], require('./stalker-provider').configHash(feed)]);
+      [feed.id, vod ? 'vod' : 'series', vod ? vod[1] : String(entry.root || item.showId || series[1]), require('./stalker-provider').configHash(feed)]);
     if (!matches.length) return { error: 'This title is not in the streaming catalogue. Refresh it and try again.' };
     const matched = await ensureCatalogueTmdb(pool, matches[0].id, body.tmdb_id);
     if (matched.error) return { error: matched.error };
