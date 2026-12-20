@@ -169,6 +169,39 @@ module.exports = function catalogueWorker(db, root) {
           }
         }
         if (!result) result = page(await client.ordered(job.kind, params, Number(folder.next_page), page));
+        // Some portals change their page numbering after the initial probe.
+        // Recover only from an alternate page containing entirely unseen IDs.
+        const already = Number(folder.processed);
+        const expected = Number(folder.total);
+        if (!result.rows.length && already > 0 && folder.total != null && already < expected) {
+          for (const offset of [0, 1]) {
+            let alternative;
+            try {
+              alternative = page(await client.call(job.kind, 'get_ordered_list', {
+                ...params, p: Number(folder.next_page) - 1 + offset,
+              }));
+            } catch (error) {
+              if (client.signal?.aborted || error.retryAt || error.authentication) throw error;
+              continue;
+            }
+            if (!alternative.rows.length || alternative.total !== expected ||
+                alternative.rows.length > expected - already) continue;
+            const ids = alternative.rows.map(row => String(row.id));
+            let overlaps = false;
+            for (let i = 0; i < ids.length; i += 100) {
+              const batch = ids.slice(i, i + 100);
+              const seen = await database(pool => q(pool,
+                'SELECT item_id FROM vaultcast_stalker_folder_items WHERE feed_id=? AND kind=? AND generation=? AND folder_id=? AND item_id IN (' +
+                  batch.map(() => '?').join(',') + ')',
+                [...key(job), folder.folder_id, ...batch]));
+              if (seen.length) { overlaps = true; break; }
+            }
+            if (overlaps) continue;
+            await client.rememberPagingOffset(job.kind, params, offset);
+            result = alternative;
+            break;
+          }
+        }
         const rows = result.rows;
         let total = result.total;
         if (

@@ -525,6 +525,14 @@ class StalkerProvider extends ProviderCookies {
     return url.href;
   }
 
+  async rememberPagingOffset(type, params, offset) {
+    const key = 'stalker_paging_v2_' + sha(phpJson([this.feed, type, params]));
+    const hash = sha(key);
+    await atomicJson(join(this.root, 'data/cache/kv', hash.slice(0, 2), hash + '.json'), {
+      e: now() + 86400, v: { offset },
+    });
+  }
+
   async ordered(type, params, page, validate) {
     const key = 'stalker_paging_v2_' + sha(phpJson([this.feed, type, params]));
     const mode = await cached(this.root, key);
@@ -549,11 +557,7 @@ class StalkerProvider extends ProviderCookies {
     const offset = !first.length || (first.length === second.length &&
       first.every((row, index) => String(row.id) === String(second[index].id))) ? 1 : 0;
     if (first.length || second.length) {
-      const hash = sha(key);
-      await atomicJson(join(this.root, 'data/cache/kv', hash.slice(0, 2), hash + '.json'), {
-        e: now() + 86400,
-        v: { offset },
-      });
+      await this.rememberPagingOffset(type, params, offset);
     }
     return page === 1
       ? offset
