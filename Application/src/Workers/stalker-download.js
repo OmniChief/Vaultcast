@@ -191,36 +191,6 @@ async function playlist(provider, url, folder, signal, update, limiter, depth = 
   return { source: local, expected };
 }
 
-async function tool(program, args, signal, timeout, log) {
-  const file = log ? await open(log, 'w', 0o600) : null;
-  const controller = new AbortController();
-  const combined = AbortSignal.any([signal, controller.signal]);
-  const timer = setTimeout(() => controller.abort(new Error('Video preparation timed out. Downloaded media was preserved.')), timeout);
-  try {
-    return await new Promise((resolve, reject) => {
-      const child = spawn(program, args, { windowsHide: true, stdio: ['ignore', file ? 'ignore' : 'pipe', file ? file.fd : 'ignore'], signal: combined });
-      let output = '', failure;
-      child.stdout?.on('data', chunk => { if (output.length + chunk.length <= 4 * 1024 * 1024) output += chunk; else child.kill('SIGKILL'); });
-      child.once('error', error => { failure = error; });
-      // Wait for close before releasing the job lock, including aborted children.
-      const abort = () => {
-        const kill = setTimeout(() => child.kill('SIGKILL'), 3000); kill.unref();
-        child.once('close', () => clearTimeout(kill));
-      };
-      combined.addEventListener('abort', abort, { once: true });
-      child.once('close', code => {
-        combined.removeEventListener('abort', abort);
-        if (failure || code !== 0 || combined.aborted) reject(combined.reason ?? new Error(failure?.code === 'ENOENT'
-          ? 'The ' + (args.includes('-show_streams') ? 'ffprobe' : 'ffmpeg') + ' executable was not found. Check the server tool paths.'
-          : args.includes('-show_streams')
-          ? 'Video verification failed. Check the ffprobe path and saved media.'
-          : 'Video preparation failed. Check the ffmpeg path, disk space and remux log. Downloaded media was preserved for retry.'));
-        else resolve(output);
-      });
-    });
-  } finally { clearTimeout(timer); if (file) await file.close(); }
-}
-
 async function purge(db, directory, id) {
   const folder = join(directory, id);
   const exists = await stat(folder).catch(() => null);
@@ -299,6 +269,14 @@ async function run(db, root, directory, job) {
     }
     const provider = new StalkerProvider(root, feed, join(folder, 'cookies'), signal);
     await provider.loadCookies();
+    // Recover a file renamed just before an interrupted status update.
+    const existing = (await readdir(folder, { withFileTypes: true })).find(entry =>
+      entry.isFile() && /^video\.(?:mkv|mp4|webm|avi|ts|mpeg|flv)$/.test(entry.name));
+    if (existing) {
+      const info = await stat(join(folder, existing.name));
+      await update({ status: 'ready', stage: 'Complete', raw_file: existing.name, bytes: info.size });
+      return;
+    }
     let source = join(folder, 'source'), expected = 0;
     // Completed source bytes remain reusable even if the provider link has expired.
     let url;
@@ -317,21 +295,52 @@ async function run(db, root, directory, job) {
       ({ source, expected } = await playlist(provider, url, folder, signal, update, limiter));
     }
     signal.throwIfAborted();
-    const partial = join(folder, 'video.part.mkv'), destination = join(folder, 'video.mkv');
-    await update({ stage: 'Preparing offline video' });
-    const args = ['-nostdin', '-y', '-v', 'error', '-protocol_whitelist', 'file,crypto,data'];
-    if (source.endsWith('.m3u8')) args.push('-allowed_extensions', 'ALL');
-    args.push('-i', source, '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', partial);
-    await tool(settings.tools?.ffmpeg?.trim() || 'ffmpeg', args, signal, 7200000, join(folder, 'remux.error.log'));
-    await update({ stage: 'Checking the completed video' });
-    const info = JSON.parse(await tool(settings.tools?.ffprobe?.trim() || 'ffprobe',
-      ['-v','error','-show_streams','-show_format','-of','json',partial], signal, 20000));
-    if (!info.streams?.some(stream => stream.codec_type === 'video') || expected > 0 &&
-      Math.abs(Number(info.format?.duration ?? 0) - expected) > Math.max(5, expected * 0.001)) throw new Error('The saved video is incomplete. Downloaded media was preserved for retry.');
+    // Preserve the provider's original container and bytes. No encoding or remuxing.
+    let extension;
+    if (source.endsWith('.m3u8')) {
+      const manifest = await readFile(source, 'utf8');
+      if (/^#EXT-X-(?:KEY:(?!METHOD=NONE)|MAP:)/m.test(manifest))
+        throw Object.assign(new Error('This encrypted or fragmented playlist cannot be saved as a single raw video. Downloaded segments were preserved.'), { permanent: true });
+      const segmentNames = manifest.split(/\r?\n/).filter(line => /^segment-\d+$/.test(line));
+      if (!segmentNames.length) throw new Error('The downloaded playlist has no video segments.');
+      const first = await open(join(folder, segmentNames[0]), 'r');
+      const header = Buffer.alloc(1);
+      try { await first.read(header, 0, 1, 0); } finally { await first.close(); }
+      if (header[0] !== 0x47) throw Object.assign(new Error('This playlist is not raw MPEG-TS. Downloaded segments were preserved.'), { permanent: true });
+      extension = 'ts';
+      const partial = join(folder, 'video.raw.part');
+      const output = await open(partial, 'w', 0o600);
+      try {
+        for (const name of segmentNames) {
+          signal.throwIfAborted();
+          for await (const chunk of fs.createReadStream(join(folder, name))) {
+            signal.throwIfAborted();
+            await output.writeFile(chunk);
+          }
+        }
+      } finally { await output.close(); }
+      await rename(partial, join(folder, 'video.' + extension));
+    } else {
+      const file = await open(source, 'r');
+      const signature = Buffer.alloc(4096);
+      let length;
+      try { ({ bytesRead: length } = await file.read(signature, 0, signature.length, 0)); }
+      finally { await file.close(); }
+      const bytes = signature.subarray(0, length);
+      if (bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])))
+        extension = bytes.includes(Buffer.from('webm')) ? 'webm' : 'mkv';
+      else if (bytes.toString('ascii', 4, 8) === 'ftyp') extension = 'mp4';
+      else if (bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'AVI ') extension = 'avi';
+      else if (bytes[0] === 0x47 && bytes[188] === 0x47) extension = 'ts';
+      else if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0xba) extension = 'mpeg';
+      else if (bytes.toString('ascii', 0, 3) === 'FLV') extension = 'flv';
+      if (!extension) throw Object.assign(new Error('The downloaded file format could not be identified. The raw file was preserved.'), { permanent: true });
+      await rename(source, join(folder, 'video.' + extension));
+    }
+    const destination = join(folder, 'video.' + extension);
     await check();
     signal.throwIfAborted();
-    await rename(partial, destination);
-    await update({ status: 'ready', stage: 'Complete', bytes: (await stat(destination)).size });
+    await update({ status: 'ready', stage: 'Complete', raw_file: 'video.' + extension, bytes: (await stat(destination)).size });
     await unlink(join(root, 'data/cache/ingest_count.json')).catch(() => {});
   } catch (error) {
     const reason = signal.aborted ? signal.reason : error;
@@ -440,7 +449,17 @@ function start(db, root) {
         if (lock) { try { await purge(db, directory, deletedId); } finally { await lock.close(); } }
       }
       const rows = await db.run(async pool => (await pool.execute("SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%'"))[0]);
-      const jobs = rows.map(row => parse(row.payload)).filter(job => validId(job?.id) && active(job.status))
+      const saved = rows.map(row => parse(row.payload));
+      // Retry only preparation failures once using the raw-file path. Existing
+      // source bytes are reused; cancelled or unrelated failures stay untouched.
+      for (const job of saved) {
+        if (!validId(job?.id) || job.status !== 'failed' || job.rawRecoveryVersion === 1 ||
+          !/^(?:Video preparation failed|Video verification failed|The ffmpeg(?:probe)? executable was not found)/i.test(job.error ?? '')) continue;
+        const recovered = await patchJob(db, directory, job.id, { status: 'queued', rawRecoveryVersion: 1,
+          retry_after: 0, auto_retries: 0, stage: 'Queued to import original file' });
+        if (recovered) Object.assign(job, recovered);
+      }
+      const jobs = saved.filter(job => validId(job?.id) && active(job.status))
         .filter(job => !job.retry_after || Number(job.retry_after) <= now())
         .sort((a,b) => String(a.created ?? '').localeCompare(String(b.created ?? '')));
       for (const candidate of jobs) {

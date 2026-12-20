@@ -485,7 +485,7 @@ class Catalogue {
         $settings = Store::settings();
         $sections = $settings['sections'] ?? [];
         $scan = $settings['scan'] ?? [];
-        $videoExt = array_map('strtolower', $scan['video_extensions'] ?? ['mp4','mkv','avi','m4v','webm']);
+        $videoExt = array_map('strtolower', $scan['video_extensions'] ?? ['mp4','mkv','avi','m4v','webm','ts','mpeg','flv']);
         $audioExt = array_map('strtolower', $scan['audio_extensions'] ?? ['mp3','flac','aac']);
         $romExt = array_map('strtolower', $scan['rom_extensions'] ?? []);
         $maxDepth = (int)($scan['max_depth'] ?? 8);
@@ -2306,7 +2306,7 @@ class Catalogue {
             if (isset($sec['id'])) $sections[(string)$sec['id']] = $sec;
         }
         $scan = $settings['scan'] ?? [];
-        $videoExt = array_map('strtolower', $scan['video_extensions'] ?? ['mp4','mkv','avi','m4v','webm']);
+        $videoExt = array_map('strtolower', $scan['video_extensions'] ?? ['mp4','mkv','avi','m4v','webm','ts','mpeg','flv']);
         $audioExt = array_map('strtolower', $scan['audio_extensions'] ?? ['mp3','flac','aac']);
         $rootReals = [];
         $built = [];

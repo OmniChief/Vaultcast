@@ -4,6 +4,10 @@ declare(strict_types=1);
 final class StalkerOffline {
     private static function root(): string { $p=STREAM_DATA.'/stalker-offline';if(!is_dir($p)&&!@mkdir($p,0700,true))throw new RuntimeException('Cannot create offline storage.');return $p; }
     private static function job(string $id): array {if(!preg_match('/^[a-f0-9]{24}$/D',$id))throw new InvalidArgumentException('Invalid offline download.');$j=\Vaultcast\Repository::document('stalker-offline:'.$id,[]);if(!$j)throw new RuntimeException('Offline download not found.');return $j;}
+    private static function rawName(array $job): string {
+        $name=(string)($job['raw_file']??'video.mkv');
+        return preg_match('/^video\.(?:mkv|mp4|webm|avi|ts|mpeg|flv)$/D',$name)?$name:'video.mkv';
+    }
     private static function save(array $j): void {if(is_file(self::root().'/'.$j['id'].'.delete'))return;\Vaultcast\Repository::putDocument('stalker-offline:'.$j['id'],$j);}
     public static function listing(): array {
         $rows=\Vaultcast\Repository::rows("SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%'");
@@ -35,12 +39,12 @@ final class StalkerOffline {
     }
     public static function torrents(): array {
         $rows=\Vaultcast\Repository::rows("SELECT payload FROM vaultcast_documents WHERE name LIKE 'stalker-offline:%'");$out=[];
-        foreach($rows as $j)if(($j['destination']??'library')!=='browser'&&in_array($j['status'],['ready','imported'],true)&&preg_match('/^[a-f0-9]{24}$/D',$j['id'])){$dir=self::root().'/'.$j['id'];$file=$dir.'/video.mkv';if(is_file($file))$out[]=['stalker_offline'=>$j['id'],'hashString'=>'stalker-'.$j['id'],'id'=>0,'name'=>$j['name'],'percentDone'=>1,'downloadDir'=>$dir,'files'=>[['name'=>'video.mkv','length'=>filesize($file)]]];}
+        foreach($rows as $j)if(($j['destination']??'library')!=='browser'&&in_array($j['status'],['ready','imported'],true)&&preg_match('/^[a-f0-9]{24}$/D',$j['id'])){$dir=self::root().'/'.$j['id'];$raw=self::rawName($j);$file=$dir.'/'.$raw;if(is_file($file))$out[]=['stalker_offline'=>$j['id'],'hashString'=>'stalker-'.$j['id'],'id'=>0,'name'=>$j['name'],'percentDone'=>1,'downloadDir'=>$dir,'files'=>[['name'=>$raw,'length'=>filesize($file)]]];}
         return $out;
     }
     public static function files(array $tor): array {
-        $id=(string)($tor['stalker_offline']??'');self::job($id);$path=self::root().'/'.$id.'/video.mkv';
-        return is_file($path)?[['path'=>$path,'rel'=>'video.mkv','name'=>$tor['name'].'.mkv','ext'=>'mkv','size'=>filesize($path)]]:[];
+        $id=(string)($tor['stalker_offline']??'');$job=self::job($id);$raw=self::rawName($job);$path=self::root().'/'.$id.'/'.$raw;
+        return is_file($path)?[['path'=>$path,'rel'=>$raw,'name'=>$tor['name'].'.'.pathinfo($raw,PATHINFO_EXTENSION),'ext'=>pathinfo($raw,PATHINFO_EXTENSION),'size'=>filesize($path)]]:[];
     }
     /** Import an explicitly requested library copy using its stored catalogue match. */
     public static function autoImport(string $id): array {
@@ -53,7 +57,7 @@ final class StalkerOffline {
         try {
             $job=self::job($id);
             if(($job['status']??'')!=='ready'||($job['destination']??'library')!=='library')return ['ok'=>true,'skipped'=>true];
-            $file=$dir.'/video.mkv';
+            $file=$dir.'/'.self::rawName($job);
             if(!is_file($file)||is_link($file))throw new RuntimeException('The completed video file is missing.');
             $private=is_array($job['item']??null)?$job['item']:[];
             $item=is_array($private['metadata']??null)?$private['metadata']:$private;
@@ -111,7 +115,7 @@ final class StalkerOffline {
         $dir=self::root().'/'.$j['id'];
         // This is a flat, owned staging folder. Keep any completed copy that the
         // import left behind; only its now-unneeded download intermediates go.
-        foreach(glob($dir.'/*')?:[] as $file)if(is_file($file)&&!is_link($file)&&basename($file)!=='video.mkv')@unlink($file);
+        foreach(glob($dir.'/*')?:[] as $file)if(is_file($file)&&!is_link($file)&&basename($file)!==self::rawName($j))@unlink($file);
         return ['ok'=>true,'removed'=>false,'left'=>0,'message'=>'Offline video imported into the library.'];
     }
 }

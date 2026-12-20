@@ -109,14 +109,16 @@ async function sendOffline(request, response, root, job) {
     const directory = await realpath(join(root, 'data/stalker-offline'));
     const folder = join(directory, job.id);
     if (await realpath(folder) !== folder) return notReady();
-    file = await open(join(folder, 'video.mkv'), constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
+    const raw = /^video\.(?:mkv|mp4|webm|avi|ts|mpeg|flv)$/.test(job.raw_file ?? '') ? job.raw_file : 'video.mkv';
+    const ext = raw.split('.').pop();
+    file = await open(join(folder, raw), constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
     const info = await file.stat();
     if (!info.isFile() || !Number.isSafeInteger(info.size)) return notReady();
     const size = info.size;
-    const name = String(job.name ?? 'Video').replace(/[\x00-\x1f\x7f/\\\"<>:|?*]/g, '_') + '.mkv';
+    const name = String(job.name ?? 'Video').replace(/[\x00-\x1f\x7f/\\\"<>:|?*]/g, '_') + '.' + ext;
     const encoded = encodeURIComponent(Buffer.from(name).toString('utf8')).replace(/['()*!]/g, ch => '%' + ch.charCodeAt(0).toString(16).toUpperCase());
-    response.set({ 'Cache-Control': 'private, no-store', 'Content-Type': 'video/x-matroska',
-      'Content-Disposition': "attachment; filename=\"video.mkv\"; filename*=UTF-8''" + encoded,
+    response.set({ 'Cache-Control': 'private, no-store', 'Content-Type': ({mkv:'video/x-matroska',mp4:'video/mp4',webm:'video/webm',avi:'video/x-msvideo',ts:'video/mp2t',mpeg:'video/mpeg',flv:'video/x-flv'})[ext],
+      'Content-Disposition': "attachment; filename=\"" + raw + "\"; filename*=UTF-8''" + encoded,
       'Accept-Ranges': 'bytes', 'X-Accel-Buffering': 'no' });
     let range;
     if (request.headers.range) {
