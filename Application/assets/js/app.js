@@ -268,7 +268,7 @@
       var d = openPlayer._absDuration ? openPlayer._absDuration() : fullDuration();
       var now = seekTarget != null ? seekTarget : holdTime != null ? holdTime : absNow();
       rbRange.max = String(d || Math.max(now, 1));
-      if (!dragging) rbRange.value = String(now);
+      if (!dragging&&!rbRange._tvRangePending&&!rbRange.hasAttribute('data-tv-editing')) rbRange.value = String(now);
       rbTime.textContent = fmtT(now) + ' / ' + (d ? fmtT(d) : '–:––');
       rbPlay.textContent = media.paused ? '▶' : '❚❚';
       rbPlay.setAttribute('aria-label', media.paused ? 'Play' : 'Pause');
@@ -6516,6 +6516,8 @@ try {
       clearTimeout(barTimer);frame.classList.remove('bar-idle');
       if(inFullscreen()&&!video.paused)barTimer=setTimeout(function(){
         if(!alive||!inFullscreen()||video.paused)return;
+        // Keep a focused slider available while the remote is adjusting it.
+        if(bar.contains(document.activeElement)&&document.activeElement.matches('input[type="range"]'))return;
         if(bar.contains(document.activeElement)){frame.setAttribute('tabindex','-1');frame.focus({preventScroll:true});}
         frame.classList.add('bar-idle');
       },5000);
@@ -6527,7 +6529,8 @@ try {
       }
       wakeBar();
     }
-    ['mousemove','touchstart'].forEach(function(event){frame.addEventListener(event,wakeBar,{passive:true});});
+    ['mousemove','touchstart','focusin'].forEach(function(event){frame.addEventListener(event,wakeBar,{passive:true});});
+    frame.addEventListener('focusout',function(){setTimeout(function(){if(alive)wakeBar();},0);});
     document.addEventListener('keydown',remoteWake,true);
     document.addEventListener('fullscreenchange',wakeBar);
     document.addEventListener('webkitfullscreenchange',wakeBar);
@@ -6543,8 +6546,10 @@ try {
     volumeControl.oninput=function(){video.volume=Number(volumeControl.value)||0;video.muted=video.volume===0;};
     fullscreenControl.onclick=function(){var fs=document.fullscreenElement||document.webkitFullscreenElement;if(fs){(document.exitFullscreen||document.webkitExitFullscreen).call(document);}else{var request=frame.requestFullscreen||frame.webkitRequestFullscreen;if(request)request.call(frame);}};
     function stalkerClock(value){var seconds=Math.max(0,Math.floor(Number(value)||0)),hours=Math.floor(seconds/3600),minutes=Math.floor(seconds/60)%60,rest=seconds%60;return(hours?hours+':'+(minutes<10?'0':''):'')+minutes+':'+(rest<10?'0':'')+rest;}
-    function paintStalkerControls(){var duration=Number(video.duration)||0,position=Number(video.currentTime)||0;seekControl.max=String(duration||1);if(document.activeElement!==seekControl)seekControl.value=String(position);timeLabel.textContent=(duration?stalkerClock(position):'0:00')+' / '+(duration?stalkerClock(duration):'–:––');playControl.textContent=video.paused?'▶':'❚❚';playControl.setAttribute('aria-label',video.paused?'Play':'Pause');muteControl.textContent=video.muted||video.volume===0?'🔇':'🔊';muteControl.setAttribute('aria-label',video.muted?'Unmute':'Mute');volumeControl.value=String(video.muted?0:video.volume);}
-    seekControl.oninput=function(){try{video.currentTime=Number(seekControl.value)||0;}catch(ignore){}};
+    function paintStalkerControls(){var duration=Number(video.duration)||0,position=Number(video.currentTime)||0;seekControl.max=String(duration||1);if(seekPreview==null)seekControl.value=String(position);timeLabel.textContent=(duration?stalkerClock(seekPreview==null?position:seekPreview):'0:00')+' / '+(duration?stalkerClock(duration):'–:––');playControl.textContent=video.paused?'▶':'❚❚';playControl.setAttribute('aria-label',video.paused?'Play':'Pause');muteControl.textContent=video.muted||video.volume===0?'🔇':'🔊';muteControl.setAttribute('aria-label',video.muted?'Unmute':'Mute');volumeControl.value=String(video.muted?0:video.volume);}
+    var seekPreview=null;
+    seekControl.oninput=function(){seekPreview=Number(seekControl.value)||0;timeLabel.textContent=stalkerClock(seekPreview)+' / '+(Number.isFinite(video.duration)?stalkerClock(video.duration):'–:––');};
+    seekControl.onchange=function(){var target=seekPreview==null?Number(seekControl.value)||0:seekPreview;seekPreview=null;try{video.currentTime=target;}catch(ignore){}};
     ['timeupdate','durationchange','play','pause','volumechange','loadedmetadata'].forEach(function(event){video.addEventListener(event,paintStalkerControls);});
     paintStalkerControls();
     if(tvSelectPicker){playControl.focus({preventScroll:true});playControl.scrollIntoView({block:'nearest'});}
@@ -9004,6 +9009,8 @@ try {
       lp.idleT = setTimeout(function(){
         if (!overlay.isConnected || lp.guideOpen || lp.epgOpen || (!tvSelectPicker&&video.paused)) return;
         if(tvSelectPicker){
+          // Keep a focused slider available throughout remote seeking.
+          if(overlay.contains(document.activeElement)&&document.activeElement.matches('input[type="range"]'))return;
           // Keep a reachable focus target while the controls are hidden.
           hidingControls=true;
           overlay.classList.add('idle');
@@ -9017,6 +9024,7 @@ try {
       }, tvSelectPicker?5000:3500);
     }
     overlay._wakeTvControls=wake;
+    overlay.addEventListener('focusout',function(){setTimeout(function(){if(overlay.isConnected)wake();},0);});
     function fullscreenChanged(){if(overlay.isConnected)wake();}
     document.addEventListener('fullscreenchange',fullscreenChanged);
     document.addEventListener('webkitfullscreenchange',fullscreenChanged);
@@ -18756,7 +18764,12 @@ function viewCollectionDetail(){
     // On a TV, select a slider to adjust it. Until selected, the D-pad
     // moves between controls so the following buttons remain reachable.
     function tvPlayerRange(node){return !!(node&&node.matches&&node.matches('#player-overlay .player-bar input[type="range"],#player-overlay .lp-controls input[type="range"]'));}
-    function endRangeEditing(node){if(node&&node.classList){node.classList.remove('tv-range-editing');node.removeAttribute('data-tv-editing');}}
+    function flushRangeChange(node){
+      if(!node||!node._tvRangePending)return;
+      clearTimeout(node._tvRangeTimer);node._tvRangePending=false;
+      if(node.isConnected)node.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    function endRangeEditing(node){if(node&&node.classList){flushRangeChange(node);node.classList.remove('tv-range-editing');node.removeAttribute('data-tv-editing');}}
     document.addEventListener('keydown',function(event){
       var node=event.target;
       if(!tvPlayerRange(node))return;
@@ -18769,13 +18782,17 @@ function viewCollectionDetail(){
       if(!editing)return;
       if(key==='ArrowLeft'||key==='ArrowRight'){
         event.preventDefault();event.stopImmediatePropagation();
-        var step=Number(node.step)||1,min=Number(node.min)||0,max=Number(node.max)||100;
+        var step=node.getAttribute('aria-label')==='Seek'?10:(Number(node.step)||1);
+        var min=Number(node.min)||0,max=Number(node.max)||100;
         node.value=String(Math.max(min,Math.min(max,Number(node.value)+(key==='ArrowRight'?step:-step))));
-        node.dispatchEvent(new Event('input',{bubbles:true}));node.dispatchEvent(new Event('change',{bubbles:true}));
+        node.dispatchEvent(new Event('input',{bubbles:true}));
+        node._tvRangePending=true;clearTimeout(node._tvRangeTimer);
+        node._tvRangeTimer=setTimeout(function(){flushRangeChange(node);},500);
       }else if(['Escape','Back','BrowserBack'].indexOf(key)>=0){
         event.preventDefault();event.stopImmediatePropagation();endRangeEditing(node);
       }else if(key==='ArrowUp'||key==='ArrowDown')endRangeEditing(node);
     },true);
+    document.addEventListener('keyup',function(event){if(tvPlayerRange(event.target)&&['ArrowLeft','ArrowRight'].indexOf(event.key)>=0)flushRangeChange(event.target);},true);
     document.addEventListener('focusout',function(event){if(tvPlayerRange(event.target))endRangeEditing(event.target);},true);
     document.addEventListener('keydown',function(event){
       var directions={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down'},direction=directions[event.key];
