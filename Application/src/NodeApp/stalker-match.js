@@ -11,6 +11,20 @@ const dateOf = data => {
   return /^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) && !String(date).startsWith('0000') ? date : null;
 };
 
+// Normalized edit similarity, expressed as a percentage of the longer title.
+function titleSimilarity(a, b) {
+  const x = Array.from(normalized(a)), y = Array.from(normalized(b));
+  if (!x.length || !y.length || x.length > 250 || y.length > 250) return 0;
+  let previous = Array.from({ length: y.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= x.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= y.length; j++) current[j] = Math.min(current[j - 1] + 1,
+      previous[j] + 1, previous[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    previous = current;
+  }
+  return 100 * (1 - previous[y.length] / Math.max(x.length, y.length));
+}
+
 // Resolve a catalogue entry before handing it to the local library importer.
 async function ensureCatalogueTmdb(pool, catalogueId, selectedId, force = false) {
   const row = (await q(pool, 'SELECT id,kind,title,year,tmdb_id FROM vaultcast_stalker_library WHERE id=?', [catalogueId]))[0];
@@ -41,11 +55,15 @@ async function ensureCatalogueTmdb(pool, catalogueId, selectedId, force = false)
       if (row.year) params[type === 'tv' ? 'first_air_date_year' : 'year'] = row.year;
       const first = await request('search/' + type, { ...params, page: 1 });
       let results = first.results || [];
-      if (first.total_pages === 2) results = results.concat((await request('search/' + type, { ...params, page: 2 })).results || []);
-      const exact = results.filter(r => (!row.year || String(dateOf(r) || '').slice(0,4) === String(row.year)) &&
-        [r.title,r.name,r.original_title,r.original_name].some(t => t && normalized(t) === normalized(name)));
-      if (normalized(name).length >= 5 && first.total_pages <= 2 && exact.length === 1 && validId(exact[0].id))
-        chosen = await request(type + '/' + exact[0].id, { append_to_response: 'images', include_image_language: 'en,null' });
+      if (first.total_pages >= 2) results = results.concat((await request('search/' + type, { ...params, page: 2 })).results || []);
+      const ranked = [...new Map(results.filter(r => validId(r.id)).map(r => [String(r.id), r])).values()]
+        .filter(r => !row.year || String(dateOf(r) || '').slice(0, 4) === String(row.year))
+        .map(r => ({ r, score: Math.max(...[r.title, r.name, r.original_title, r.original_name]
+          .filter(Boolean).map(t => titleSimilarity(name, t)), 0) })).sort((a, b) => b.score - a.score);
+      const best = ranked[0];
+      if (normalized(name).length >= 5 && first.total_pages <= 2 && best && best.score > 95 &&
+        (!ranked[1] || best.score > ranked[1].score))
+        chosen = await request(type + '/' + best.r.id, { append_to_response: 'images', include_image_language: 'en,null' });
       else return { matchRequired: true, title: name, candidates: results.filter(r => validId(r.id)).slice(0, 12).map(r => ({
         id: String(r.id), title: r.title || r.name || '', year: String(dateOf(r) || '').slice(0,4),
         poster: r.poster_path ? 'https://image.tmdb.org/t/p/w185' + r.poster_path : ''
