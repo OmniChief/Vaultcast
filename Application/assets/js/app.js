@@ -7368,7 +7368,8 @@ try {
     var downloads=can('ingest_view')&&userAreaAllowed('library')?h('button',{type:'button','data-kind':'downloads',text:'Downloads',onClick:function(){sequence++;vodHost.hidden=true;if(vodBrowser)vodBrowser.stop();seriesHero.hidden=true;if(countryBrowser)countryBrowser.stop();countryHost.hidden=true;root.querySelector('.stalker-workspace').hidden=false;next.hidden=true;root.classList.add('stalker-downloads');markTab('downloads');tools.hidden=true;search.hidden=true;back.hidden=true;results.className='stack';status.textContent='';breadcrumbs.replaceChildren();heading.textContent='Downloads';showStalkerOffline(results);}}):null;
     if(downloads)tabs.appendChild(downloads);
     markTab(kind);
-    var workspace=h('div',{className:'stalker-workspace'},[tools,h('div',{className:'stalker-content'},[
+    var connectionLabel=h('label',{className:'stalker-connection',hidden:true},[h('span',{text:'Connection'}),feed]);
+    var workspace=h('div',{className:'stalker-workspace'},[connectionLabel,tools,h('div',{className:'stalker-content'},[
       search,breadcrumbs,seriesHero,h('div',{className:'stalker-content-heading'},[heading,back]),
       status,results,h('div',{className:'stalker-pagination'},[next])
     ])]);
