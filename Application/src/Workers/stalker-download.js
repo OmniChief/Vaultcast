@@ -2,12 +2,11 @@
 
 const fs = require('fs');
 const { open, mkdir, readFile, realpath, readdir, stat, statfs, rename, unlink, rmdir } = fs.promises;
-const { join } = require('path');
+const { join, basename } = require('path');
 const { spawn } = require('child_process');
 const { tmpdir } = require('os');
 const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
-const { setTimeout: delay } = require('timers/promises');
 const { locksAvailable, lockFile } = require('./file-lock');
 const { documents, enabled, parse, sha, now } = require('../NodeApp/account-data');
 const { StalkerProvider, atomicJson, phpJson, configHash } = require('../NodeApp/stalker-provider');
@@ -63,16 +62,14 @@ async function patchJob(db, directory, id, patch) {
   });
 }
 
-async function fetchMedia(provider, url, target, limit, signal, fresh = false, limiter = null) {
+async function fetchMedia(provider, url, target, limit, signal, fresh = false, limiter = null, onProgress = null, attempt = 0) {
   if (!fresh && (await stat(target).catch(() => null))?.isFile()) {
     return (await readFile(target + '.part.json', 'utf8').then(JSON.parse).catch(() => null))?.final_url ?? url;
   }
   const partial = target + '.part', metadataPath = partial + '.json';
-  let last;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    signal.throwIfAborted();
-    try {
-      let current = url, noRange = false;
+  signal.throwIfAborted();
+  let current = url, noRange = false;
+  {
       for (let hop = 0; hop < 7; hop++) {
         const previous = await readFile(metadataPath, 'utf8').then(JSON.parse).catch(() => ({}));
         const offset = fresh || noRange ? 0 : (await stat(partial).catch(() => null))?.size ?? 0;
@@ -100,6 +97,10 @@ async function fetchMedia(provider, url, target, limit, signal, fresh = false, l
           let received = 0, sample = start, sampleAt = Date.now(), metadataAt = 0;
           const progress = async () => {
             const time = Date.now(), bytes = start + received;
+            if (onProgress) {
+              const written = await stat(partial).catch(() => null);
+              if (written?.size) await onProgress(basename(target), written.size);
+            }
             await atomicJson(metadataPath, { final_url: current, validator: response.headers.etag ?? response.headers['last-modified'] ?? '',
               total_bytes: total, downloaded_bytes: bytes, http_status: status, progress_at: Math.floor(time / 1000),
               progress_sample_at: time / 1000, speed_bytes_per_second: Math.round(Math.max(0, bytes - sample) * 1000 / Math.max(1, time - sampleAt)) });
@@ -120,7 +121,14 @@ async function fetchMedia(provider, url, target, limit, signal, fresh = false, l
               return chunk;
             })().then(data => done(null, data), done);
           } });
-          await pipeline(response, cap, fs.createWriteStream(partial, { flags: start ? 'a' : 'w', mode: 0o600 }), { signal });
+          try {
+            await pipeline(response, cap, fs.createWriteStream(partial, { flags: start ? 'a' : 'w', mode: 0o600 }), { signal });
+          } finally {
+            if (onProgress) {
+              const written = await stat(partial).catch(() => null);
+              if (written?.size) await onProgress(basename(target), written.size, true);
+            }
+          }
           if (!received || length && received !== length || total && start + received !== total) throw new Error('Provider stopped before the download was complete. Partial files are kept; use Retry.');
           signal.throwIfAborted();
           await progress();
@@ -129,16 +137,10 @@ async function fetchMedia(provider, url, target, limit, signal, fresh = false, l
         } finally { response.destroy(); }
       }
       throw new Error('Too many media redirects.');
-    } catch (error) {
-      last = error;
-      if (signal.aborted || error.permanent || ['ENOSPC','EACCES','EROFS'].includes(error.code)) throw error;
-      if (attempt < 4) await delay(Math.min(30000, 1000 * 2 ** attempt), undefined, { signal });
-    }
   }
-  throw last;
 }
 
-async function playlist(provider, url, folder, signal, update, limiter, depth = 0) {
+async function playlist(provider, url, folder, signal, update, limiter, depth = 0, onProgress = null, getAttempt = () => 0) {
   if (depth > 4) throw new Error('Too many nested playlists.');
   const path = join(folder, 'manifest-' + depth);
   url = await fetchMedia(provider, url, path, 4 * 1024 * 1024, signal, true, limiter);
@@ -151,7 +153,7 @@ async function playlist(provider, url, folder, signal, update, limiter, depth = 
     if (line.startsWith('#EXT-X-STREAM-INF:')) bandwidth = Number(/(?:^|,)BANDWIDTH=(\d+)/.exec(line.slice(18))?.[1] ?? 1);
     else if (bandwidth && line && !line.startsWith('#')) { variants.push({ bandwidth, url: new URL(line, url).href }); bandwidth = 0; }
   }
-  if (variants.length) return playlist(provider, variants.sort((a,b) => b.bandwidth - a.bandwidth)[0].url, folder, signal, update, limiter, depth + 1);
+  if (variants.length) return playlist(provider, variants.sort((a,b) => b.bandwidth - a.bandwidth)[0].url, folder, signal, update, limiter, depth + 1, onProgress, getAttempt);
   if (!text.includes('#EXT-X-ENDLIST')) throw new Error('This is a continuous stream, not downloadable VOD.');
   const output = [], segments = [], signatures = [];
   let duration = '', expected = 0;
@@ -183,7 +185,7 @@ async function playlist(provider, url, folder, signal, update, limiter, depth = 
   await writeFile(signaturePath, signature, { mode: 0o600 });
   await update({ is_hls: true, segments_total: segments.length, segments_done: 0 });
   for (let index = 0; index < segments.length; index++) {
-    await fetchMedia(provider, segments[index], join(folder, 'segment-' + index), 512 * 1024 * 1024, signal, false, limiter);
+    await fetchMedia(provider, segments[index], join(folder, 'segment-' + index), 512 * 1024 * 1024, signal, false, limiter, onProgress, getAttempt());
     await update({ segments_done: index + 1 });
   }
   const local = join(folder, 'offline.m3u8');
@@ -210,6 +212,22 @@ async function run(db, root, directory, job) {
   const controller = new AbortController();
   const signal = controller.signal;
   const update = patch => patchJob(db, directory, id, patch);
+  let retries = Number(job.auto_retries || 0);
+  let progressKey = job.download_progress_key || '', highWater = Number(job.download_progress_bytes || 0);
+  let progressDirty = false, lastProgressSave = 0;
+  async function recordProgress(key, bytes, force = false) {
+    if (key !== progressKey) { progressKey = key; highWater = 0; }
+    if (bytes > highWater) {
+      highWater = bytes;
+      retries = 0;
+      progressDirty = true;
+    }
+    if (progressDirty && (force || Date.now() - lastProgressSave >= 5000)) {
+      await update({ auto_retries: 0, download_progress_key: progressKey, download_progress_bytes: highWater });
+      progressDirty = false;
+      lastProgressSave = Date.now();
+    }
+  }
   let monitoring = false, pending = Promise.resolve();
   const limiter = createLimiter();
   async function check() {
@@ -284,7 +302,7 @@ async function run(db, root, directory, job) {
       url = await provider.resolve(job.item_id, job.item);
       signal.throwIfAborted();
       await update({ stage: 'Downloading from provider' });
-      url = await fetchMedia(provider, url, source, 20 * 1024 ** 3, signal, false, limiter);
+      url = await fetchMedia(provider, url, source, 20 * 1024 ** 3, signal, false, limiter, recordProgress, retries);
     }
     const handle = await open(source, 'r');
     const head = Buffer.alloc(16);
@@ -292,7 +310,7 @@ async function run(db, root, directory, job) {
     if (head.toString('utf8').trimStart().startsWith('#EXTM3U')) {
       if (!url) url = await provider.resolve(job.item_id, job.item);
       await update({ is_hls: true, stage: 'Downloading stream segments' });
-      ({ source, expected } = await playlist(provider, url, folder, signal, update, limiter));
+      ({ source, expected } = await playlist(provider, url, folder, signal, update, limiter, 0, recordProgress, () => retries));
     }
     signal.throwIfAborted();
     // Preserve the provider's original container and bytes. No encoding or remuxing.
@@ -351,7 +369,7 @@ async function run(db, root, directory, job) {
       const message = safe ? reason.message : 'The download worker failed. Partial files were preserved.';
       const permanent = reason?.permanent || ['ENOSPC', 'EACCES', 'EROFS'].includes(reason?.code) ||
         /disabled|expired|not enough free disk|exceeds the .*limit|unsupported provider playlist|continuous stream/i.test(message);
-      const retries = Number(job.auto_retries || 0), delays = [30, 120, 300];
+      const delays = [30, 60, 90];
       if (!cancelled && !reason?.updating && !permanent && retries < delays.length) {
         await update({ status: 'queued', auto_retries: retries + 1, retry_after: now() + delays[retries],
           stage: `Retry ${retries + 1} of ${delays.length} scheduled in ${delays[retries]} seconds`, error: message });
