@@ -7004,6 +7004,19 @@ try {
           item.year?h('p',{className:'muted',text:String(item.year)}):null,item.description?h('p',{text:item.description}):null])
       );
     }
+    function libraryAction(label,entries){
+      if(state.view!=='library-content'||!can('downloads_request')||!can('ingest_import'))return null;
+      return h('button',{className:'btn ghost stalker-season-add',type:'button',text:label,onClick:function(e){
+        e.preventDefault();e.stopPropagation();var button=e.currentTarget,list=entries.filter(function(ep){return ep&&ep.playable&&episodeNumber(ep)!=null&&seasonNumber(ep)!=null;});
+        if(!list.length){toast('No numbered episodes available.',{kind:'bad'});return;}
+        button.disabled=true;var index=0,failed=0;
+        function step(){
+          if(index>=list.length){button.disabled=false;toast((index-failed)+' queued for library · '+failed+' need attention',{kind:failed?'bad':'ok'});return;}
+          var ep=list[index++];
+          stalkerPost('stalker_download',{feed:feed,id:ep.id,name:ep.name,showName:item.name,destination:'library',auto_import:true}).then(function(r){if(r.matchRequired)failed++;}).catch(function(){failed++;}).then(step);
+        }step();
+      }});
+    }
     var seasonOpen=new Map(),loadedEpisodes=[],loadedParent=null;
     function seasonNumber(ep){
       var value=ep.season_number!=null?ep.season_number:ep.season;
@@ -7032,6 +7045,7 @@ try {
       if(trail.length)episodes.appendChild(h('button',{className:'btn ghost',text:'← Previous level',onClick:function(){
         var prev=trail[trail.length-1];load(prev.parent,1,trail.slice(0,-1));
       }}));
+      var whole=libraryAction('Add whole show to library',loadedEpisodes);if(whole&&!hasMore)episodes.appendChild(whole);
       var groups=new Map(),seasonIds=new Map();
       loadedEpisodes.forEach(function(ep){
         if(ep.seasonId)seasonIds.set(ep.seasonId,(seasonIds.get(ep.seasonId)||0)+1);
@@ -7058,13 +7072,14 @@ try {
         });
         var folder=h('details',{className:'stalker-season',open:seasonOpen.has(key)?seasonOpen.get(key):groups.size===1||group.number===1},
           [h('summary',{text:label+' · '+rows.length+' episodes'})]);
+        var seasonAdd=libraryAction('Add season to library',rows.map(function(row){return row.copies[0];}));if(seasonAdd&&!hasMore)folder.firstChild.appendChild(seasonAdd);
         rows.forEach(function(row){
           var ep=row.copies[0],label=row.number==null?'Episode':('Episode '+row.number);
           var button=h('button',{className:'stalker-episode-open',type:'button',onClick:function(){openEpisode(ep);}},[
             h('span',{className:'stalker-episode-number',text:row.number==null?'▶':'E'+row.number}),
             h('strong',{text:label+(ep.episodeTitle?' · '+ep.episodeTitle:'')})
           ]);
-          var line=h('div',{className:'stalker-episode-row'},[button]);
+          var line=h('div',{className:'stalker-episode-row'},[button,libraryAction('Add to library',[ep])]);
           if(row.copies.length>1){
             var versions=h('details',{},[h('summary',{text:row.copies.length+' versions'})]);
             row.copies.forEach(function(copy,index){versions.appendChild(h('button',{className:'btn ghost',text:'Version '+(index+1),onClick:function(){openEpisode(copy);}}));});
@@ -7434,7 +7449,7 @@ try {
         }
         step();
       }
-      if(episodeView&&can('downloads_request')&&can('ingest_import')&&userAreaAllowed('library')&&loaded.length){
+      if(episodeView&&state.view==='library-content'&&can('downloads_request')&&can('ingest_import')&&userAreaAllowed('library')&&loaded.length){
         var batch=h('button',{className:'btn',text:'Add whole show to library',onClick:function(e){addEpisodes(loaded,e.currentTarget);}});
         results.appendChild(h('div',{className:'row-actions'},[batch]));
       }
