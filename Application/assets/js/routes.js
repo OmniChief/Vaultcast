@@ -15,6 +15,7 @@
       var c=st.libraryContent;
       return 'library/'+enc(c.section)+'/streaming/'+enc(c.kind)+'/'+enc(c.feed)+'/'+enc(c.id)+(c.parent?'?series='+enc(c.parent):'');
     }
+    if (v === 'library-downloads') return 'library/downloads';
     if (v === 'library') return 'library';
     if (v === 'home') return st.cinemaId ? 'home/cinema/' + enc(st.cinemaId) : (st.hubTab && st.hubTab !== 'overview' ? 'home/' + enc(st.hubTab) : '');
     if (v === 'movie' && (st.movieSlug || st.movieId)) return 'movies/' + enc(st.movieSlug || st.movieId);
@@ -79,6 +80,7 @@
       if (['overview','favourites','watchlist','calendar','friends','history','stats','inbox','cinema','arrivals','lists','chat'].indexOf(tab) < 0) return {view:'notfound'};
       return {view:'home',hubTab:tab,cinemaId:tab === 'cinema' && /^[a-f0-9]{16}$/.test(parts[2] || '') ? parts[2] : null};
     }
+    if (head === 'library' && parts[1] === 'downloads' && !parts[2]) return {view:'library-downloads'};
     if (head === 'library' && !parts[1]) return {view:'library'};
     if (head === 'movies' && parts[1]) return { view:'movie', slug:parts[1], resolve:true };
     if (head === 'movies') return { view:'home' };
