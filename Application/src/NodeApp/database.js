@@ -11,15 +11,14 @@ const retireRouter = require('./retire-router');
 async function ensureStalkerReleaseSchema(pool) {
   const connection = await pool.getConnection();
   const hasColumn = async () => (await connection.query("SHOW COLUMNS FROM vaultcast_stalker_library LIKE 'release_date'"))[0].length > 0;
-  const hasIndex = async () => (await connection.query("SHOW INDEX FROM vaultcast_stalker_library WHERE Key_name='library_release'"))[0].length > 0;
   let locked = false;
   try {
-    if (await hasColumn() && await hasIndex()) return;
+    // The index is optional for correctness and can take minutes on a NAS.
+    if (await hasColumn()) return;
     const [rows] = await connection.query("SELECT GET_LOCK('vaultcast_migrations', 30) AS acquired");
     if (Number(rows[0]?.acquired) !== 1) throw new Error('Database migration is still running');
     locked = true;
     if (!await hasColumn()) await connection.query('ALTER TABLE vaultcast_stalker_library ADD COLUMN release_date DATE NULL');
-    if (!await hasIndex()) await connection.query('ALTER TABLE vaultcast_stalker_library ADD INDEX library_release(kind,release_date,id)');
   } finally {
     if (locked) await connection.query("SELECT RELEASE_LOCK('vaultcast_migrations')").catch(() => {});
     connection.release();
