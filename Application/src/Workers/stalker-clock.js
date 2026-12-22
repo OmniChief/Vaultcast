@@ -146,6 +146,8 @@ module.exports = function startStalkerWorkers(root, db) {
           const activity = { ...previous, state: 'running', started: now() };
           await save(pool, enrichment.activityKey, activity);
           let changed = false;
+          const enriched = { movies: 0, series: 0 };
+          let lastEnriched = 0;
           const failures = [];
           const failure = (stage, error) => {
             const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{1,60}$/.test(error.code)
@@ -160,7 +162,10 @@ module.exports = function startStalkerWorkers(root, db) {
             for (const [stage, work] of [
               ['title cleanup', () => library.cleanExistingTitles(pool)],
               ['TMDB matching', () => library.matchMissingTmdb(pool, signal)],
-              ['TMDB metadata', () => library.refreshTitles(pool, signal)],
+              ['TMDB metadata', () => library.refreshTitles(pool, signal, kind => {
+                enriched[kind === 'vod' ? 'movies' : 'series']++;
+                lastEnriched = now();
+              })],
             ]) {
               signal.throwIfAborted();
               try { if (await work()) changed = true; }
@@ -178,6 +183,8 @@ module.exports = function startStalkerWorkers(root, db) {
           } finally {
             activity.failures = failures;
             activity.finished = now();
+            activity.batchEnriched = enriched;
+            if (lastEnriched) activity.lastSuccess = { at: lastEnriched, ...enriched };
             activity.revision = Number(previous.revision || 0) + (changed || failures.length ? 1 : 0);
             await save(pool, enrichment.activityKey, activity);
           }

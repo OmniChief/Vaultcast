@@ -7389,16 +7389,27 @@ try {
       startEnrichment.disabled=!data.configured||data.state==='running';
       stopEnrichment.disabled=!data.enabled;
       enrichmentRows.replaceChildren();
+      var success=activity.lastSuccess;
+      if(success&&success.at){
+        enrichmentRows.appendChild(h('p',{text:'Last successful enrichment · '+new Date(success.at*1000).toLocaleString()+
+          ' · '+(success.movies||0).toLocaleString()+' movies · '+(success.series||0).toLocaleString()+' series'}));
+      }else{
+        enrichmentRows.appendChild(h('p',{className:'muted',text:'Waiting for the first successful enrichment batch.'}));
+      }
+      if(activity.batchEnriched){
+        enrichmentRows.appendChild(h('p',{className:'muted',text:'Latest batch saved · '+
+          (activity.batchEnriched.movies||0).toLocaleString()+' movies · '+(activity.batchEnriched.series||0).toLocaleString()+' series'}));
+      }
       if(!progress.generation){enrichmentRows.appendChild(h('p',{className:'muted',text:'Progress will be calculated after catalogue imports finish.'}));return;}
       [['Movies',progress.movies],['Series',progress.series]].forEach(function(pair){
         var c=pair[1]||{},line=h('div',{className:'stack'},[
-          h('strong',{text:pair[0]+' · '+(c.enriched||0).toLocaleString()+' / '+(c.total||0).toLocaleString()+' enriched'}),
+          h('strong',{text:pair[0]+' · '+(c.enriched||0).toLocaleString()+' / '+(c.total||0).toLocaleString()+' enriched (catalogue scan)'}),
           h('p',{className:'muted',text:(c.pending||0).toLocaleString()+' pending · '+(c.retry||0).toLocaleString()+' awaiting retry · '+(c.noMatch||0).toLocaleString()+' unmatched'})
         ]);
         if(c.total)line.appendChild(h('progress',{max:c.total,value:c.enriched||0,'aria-label':pair[0]+' enrichment'}));
         enrichmentRows.appendChild(line);
       });
-      enrichmentRows.appendChild(h('p',{className:'muted',text:(progress.complete?'Progress snapshot':'Calculating progress')+' · '+new Date(progress.updated*1000).toLocaleString()}));
+      enrichmentRows.appendChild(h('p',{className:'muted',text:(progress.complete?'Catalogue count snapshot':'Calculating catalogue count (partial)')+' · '+new Date(progress.updated*1000).toLocaleString()}));
     }
     function controlEnrichment(operation){
       startEnrichment.disabled=stopEnrichment.disabled=true;

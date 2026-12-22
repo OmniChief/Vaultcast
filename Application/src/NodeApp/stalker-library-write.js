@@ -685,7 +685,7 @@ module.exports = function libraryWriter(decode) {
   }
   // Resolve titles outside the catalogue import transaction so provider
   // requests cannot hold database locks while an administrator controls jobs.
-  async function refreshTitles(pool, signal) {
+  async function refreshTitles(pool, signal, onEnriched) {
     let recordFailure = null;
     const settings = await doc(pool, 'settings');
     if (!String(settings.posters?.tmdb_api_key || '').trim()) return 0;
@@ -701,7 +701,7 @@ module.exports = function libraryWriter(decode) {
         signal?.throwIfAborted();
         const match = matches.get(String(row.tmdb_id));
         try {
-          await transaction(pool, async connection => {
+          const enriched = await transaction(pool, async connection => {
             const current = (await q(connection, 'SELECT title,payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
             if (!current || String(current.tmdb_id) !== String(row.tmdb_id)) return;
             const entry = parse(current.payload);
@@ -744,7 +744,9 @@ module.exports = function libraryWriter(decode) {
             if (current.year) await q(connection,
               'INSERT IGNORE INTO vaultcast_stalker_aliases(catalogue_id,title_key,year) VALUES(?,?,?)',
               [row.id, sha(title(entry.name)), current.year]);
+            return true;
           });
+          if (enriched) onEnriched?.(kind);
         } catch (error) {
           signal?.throwIfAborted();
           // A schema error affects every title. Do not defer individual records.
