@@ -7,6 +7,25 @@ const installationConfig = require('./legacy-config');
 const installDependencies = require('./dependencies');
 const retireRouter = require('./retire-router');
 
+// Node can serve requests before PHP has run its migrations on an upgraded install.
+async function ensureStalkerReleaseSchema(pool) {
+  const connection = await pool.getConnection();
+  const hasColumn = async () => (await connection.query("SHOW COLUMNS FROM vaultcast_stalker_library LIKE 'release_date'"))[0].length > 0;
+  const hasIndex = async () => (await connection.query("SHOW INDEX FROM vaultcast_stalker_library WHERE Key_name='library_release'"))[0].length > 0;
+  let locked = false;
+  try {
+    if (await hasColumn() && await hasIndex()) return;
+    const [rows] = await connection.query("SELECT GET_LOCK('vaultcast_migrations', 30) AS acquired");
+    if (Number(rows[0]?.acquired) !== 1) throw new Error('Database migration is still running');
+    locked = true;
+    if (!await hasColumn()) await connection.query('ALTER TABLE vaultcast_stalker_library ADD COLUMN release_date DATE NULL');
+    if (!await hasIndex()) await connection.query('ALTER TABLE vaultcast_stalker_library ADD INDEX library_release(kind,release_date,id)');
+  } finally {
+    if (locked) await connection.query("SELECT RELEASE_LOCK('vaultcast_migrations')").catch(() => {});
+    connection.release();
+  }
+}
+
 module.exports = function applicationDatabase(root) {
   const operationLock = join(root, 'data/database-operation.lock');
   let packages;
@@ -94,6 +113,7 @@ module.exports = function applicationDatabase(root) {
         await pool.execute('SELECT name FROM vaultcast_documents WHERE name=?', ['settings']);
         await pool.execute('SELECT token_hash FROM vaultcast_sessions LIMIT 0');
         await pool.execute('SELECT password_hash FROM vaultcast_users LIMIT 0');
+        await ensureStalkerReleaseSchema(pool);
         ready = true;
       });
     } catch (error) {

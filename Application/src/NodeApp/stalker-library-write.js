@@ -747,6 +747,8 @@ module.exports = function libraryWriter(decode) {
           });
         } catch (error) {
           signal?.throwIfAborted();
+          // A schema error affects every title. Do not defer individual records.
+          if (error.code === 'ER_BAD_FIELD_ERROR' || error.code === 'ER_NO_SUCH_TABLE') throw error;
           recordFailure = error;
           await q(pool, "UPDATE vaultcast_stalker_library SET payload=JSON_SET(payload,'$.tmdbTitleRetryAfter',?) WHERE id=?",
             [now() + 900, row.id]);
