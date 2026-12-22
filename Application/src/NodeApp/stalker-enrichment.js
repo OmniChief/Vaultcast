@@ -1,6 +1,6 @@
 'use strict';
 
-const { now, sha } = require('./account-data');
+const { now, sha, documents } = require('./account-data');
 const { doc, save, q } = require('./stalker-store');
 
 const controlKey = 'stalker-enrichment-control';
@@ -9,16 +9,17 @@ const progressKey = 'stalker-enrichment-progress';
 const counts = () => ({ total: 0, enriched: 0, pending: 0, retry: 0, noMatch: 0 });
 
 async function status(pool) {
-  const [control, activity, progress, settings, jobs] = await Promise.all([
-    doc(pool, controlKey), doc(pool, activityKey), doc(pool, progressKey), doc(pool, 'settings'),
-    q(pool, "SELECT 1 FROM vaultcast_stalker_jobs WHERE status IN ('queued','running','partial','waiting') LIMIT 1"),
-  ]);
+  const docs = await documents(pool, [controlKey, activityKey, progressKey, 'settings', 'stalker-enrichment-scan-error']);
+  const control = docs[controlKey] || {}, activity = docs[activityKey] || {},
+    progress = docs[progressKey] || {}, settings = docs.settings || {},
+    scanError = docs['stalker-enrichment-scan-error'] || {};
+  const jobs = await q(pool, "SELECT 1 FROM vaultcast_stalker_jobs WHERE status IN ('queued','running','partial','waiting') LIMIT 1");
   const configured = Boolean(String(settings.posters?.tmdb_api_key || '').trim());
   const enabled = control.enabled !== false;
-  const running = activity.state === 'running' && Number(activity.started) > now() - 180;
+  const running = activity.state === 'running' && Number(activity.started) > now() - 1800;
   const state = !enabled ? 'stopped' : !configured ? 'unconfigured' : jobs.length ? 'waiting' :
     running ? 'running' : activity.state === 'error' ? 'error' : 'idle';
-  return { enabled, configured, state, activity, progress };
+  return { enabled, configured, state, activity, progress, scanError };
 }
 
 // Read a bounded slice in primary-key order. Browser polling reads only the
@@ -30,7 +31,8 @@ async function scanProgress(pool) {
   const activity = await doc(pool, activityKey);
   let progress = await doc(pool, progressKey);
   if (!progress.generation || progress.generation !== generation ||
-      (progress.complete && Number(activity.revision || 0) !== Number(progress.revision || 0) &&
+      (progress.complete &&
+       (Number(activity.revision || 0) !== Number(progress.revision || 0) || activity.state === 'error') &&
        now() - Number(progress.updated || 0) >= 600)) {
     progress = { generation, revision: Number(activity.revision || 0), cursor: '', complete: false,
       movies: counts(), series: counts(), updated: now() };

@@ -7381,6 +7381,11 @@ try {
       var activity=data.activity||{},progress=data.progress||{};
       var last=activity.finished?' · Last batch '+new Date(activity.finished*1000).toLocaleString():'';
       enrichmentMessage.textContent=(labels[data.state]||data.state)+last;
+      var errorLabels={TMDB_AUTH:'TMDB rejected the API key',TMDB_RATE_LIMIT:'TMDB rate limit reached',
+        TMDB_NETWORK:'NAS could not reach TMDB',TMDB_UNAVAILABLE:'TMDB service unavailable'};
+      var failures=(activity.failures||[]).map(function(f){return f.stage+': '+(errorLabels[f.code]||f.code);});
+      if(data.scanError&&data.scanError.code)failures.push('Progress scan ('+data.scanError.code+')');
+      if(failures.length)enrichmentMessage.textContent+=' · '+failures.join(' · ');
       startEnrichment.disabled=!data.configured||data.state==='running';
       stopEnrichment.disabled=!data.enabled;
       enrichmentRows.replaceChildren();

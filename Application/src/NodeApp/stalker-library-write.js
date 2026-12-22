@@ -31,6 +31,21 @@ module.exports = function libraryWriter(decode) {
     ];
   }
   const unique = (values) => [...new Set(values)];
+  // Keep provider credentials out of diagnostics and stop a batch when TMDB
+  // rejects the key or is unavailable.
+  async function tmdbFetch(url, options) {
+    let response;
+    try { response = await fetch(url, options); }
+    catch (error) {
+      if (options.signal?.aborted && error?.name !== 'TimeoutError') throw error;
+      throw Object.assign(new Error('TMDB connection failed.'), { code: 'TMDB_NETWORK' });
+    }
+    const code = [401, 403].includes(response.status) ? 'TMDB_AUTH' :
+      response.status === 429 ? 'TMDB_RATE_LIMIT' : response.status >= 500 ? 'TMDB_UNAVAILABLE' : '';
+    if (code) throw Object.assign(new Error('TMDB request failed.'), { code });
+    return response;
+  }
+
   function names(value) {
     const values = Array.isArray(value)
       ? value
@@ -504,7 +519,7 @@ module.exports = function libraryWriter(decode) {
       url.searchParams.set('include_image_language', 'en,null');
       if (!bearer) url.searchParams.set('api_key', key);
       const timeout = AbortSignal.timeout(6000);
-      const response = await fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {},
+      const response = await tmdbFetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {},
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
       if (!response.ok) return null;
       const data = await response.json();
@@ -521,7 +536,7 @@ module.exports = function libraryWriter(decode) {
     for (let i = 0; i < fresh.length; i += 4) {
       signal?.throwIfAborted();
       const results = await Promise.all(fresh.slice(i, i + 4).map(async id => {
-        try { return [id, await resolve(id)]; } catch { return [id, null]; }
+        try { return [id, await resolve(id)]; } catch (error) { if (error.code?.startsWith('TMDB_')) throw error; return [id, null]; }
       }));
       signal?.throwIfAborted();
       const writes = results.filter(([, value]) => value);
@@ -548,7 +563,7 @@ module.exports = function libraryWriter(decode) {
     const cursor = await doc(pool, checkpoint, { id: '', complete: false });
     if (cursor.complete) return 0;
     const rows = await q(pool,
-      "SELECT id,title FROM vaultcast_stalker_library WHERE id>? AND kind IN ('vod','series') " + filter + ' ORDER BY id LIMIT 5000',
+      "SELECT id,title FROM vaultcast_stalker_library WHERE id>? AND kind IN ('vod','series') " + filter + ' ORDER BY id LIMIT 500',
       [cursor.id || '']);
     for (const row of rows) {
       if (cleanTitle(row.title) === row.title) continue;
@@ -574,7 +589,7 @@ module.exports = function libraryWriter(decode) {
           [row.id, sha(title(name)), current.year]);
       });
     }
-    await save(pool, checkpoint, { id: rows.length < 5000 ? '' : rows.at(-1).id, complete: rows.length < 5000 });
+    await save(pool, checkpoint, { id: rows.length < 500 ? '' : rows.at(-1).id, complete: rows.length < 500 });
     return rows.length;
   }
   async function cleanExistingTitles(pool) {
@@ -585,6 +600,7 @@ module.exports = function libraryWriter(decode) {
   // Search only titles without an ID. Require an exact normalized name and,
   // when known, the release year. Ambiguous results retain the provider title.
   async function matchMissingTmdb(pool, signal) {
+    let recordFailure = null;
     const settings = await doc(pool, 'settings');
     const key = String(settings.posters?.tmdb_api_key || '').trim();
     if (!key) return 0;
@@ -606,7 +622,7 @@ module.exports = function libraryWriter(decode) {
       for (let page = 1; page <= 2; page++) {
         url.searchParams.set('page', String(page));
         const timeout = AbortSignal.timeout(8000);
-        const response = await fetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {},
+        const response = await tmdbFetch(url, { headers: bearer ? { Authorization: 'Bearer ' + key } : {},
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
         if (!response.ok) throw new Error('TMDB search unavailable');
         const data = await response.json();
@@ -625,24 +641,25 @@ module.exports = function libraryWriter(decode) {
       signal?.throwIfAborted();
       let id = null, outcome = 'no_match', retry = now() + 7 * 86400;
       try { id = await search(row); }
-      catch { outcome = 'request_error'; retry = now() + 3600; }
+      catch (error) { if (error.code?.startsWith('TMDB_')) throw error; outcome = 'request_error'; retry = now() + 3600; }
       signal?.throwIfAborted();
-      await transaction(pool, async connection => {
-        const current = (await q(connection,
-          'SELECT tmdb_id,title,payload FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
-        if (!current || current.tmdb_id || current.title !== row.title) return;
-        const entry = parse(current.payload);
-        if (id) {
-          entry.tmdb_id = id;
-          delete entry.tmdbTitleResolved;
-          delete entry.tmdbTitleRetryAfter;
-          delete entry.tmdbSearchRetryAfter;
-          delete entry.tmdbMatchOutcome;
-          await q(connection, 'UPDATE vaultcast_stalker_library SET tmdb_id=?,payload=? WHERE id=?',
-            [id, JSON.stringify(entry), row.id]);
-          // A different provider may already have resolved this TMDB title.
-          // Keep the current catalogue ID and attach all matching offers to it.
-          const catalogueId = await identity(connection, entry, row.kind, { catalogue_id: row.id });
+      try {
+        await transaction(pool, async connection => {
+          const current = (await q(connection,
+            'SELECT tmdb_id,title,payload FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
+          if (!current || current.tmdb_id || current.title !== row.title) return;
+          const entry = parse(current.payload);
+          if (id) {
+            entry.tmdb_id = id;
+            delete entry.tmdbTitleResolved;
+            delete entry.tmdbTitleRetryAfter;
+            delete entry.tmdbSearchRetryAfter;
+            delete entry.tmdbMatchOutcome;
+            await q(connection, 'UPDATE vaultcast_stalker_library SET tmdb_id=?,payload=? WHERE id=?',
+              [id, JSON.stringify(entry), row.id]);
+            // A different provider may already have resolved this TMDB title.
+            // Keep the current catalogue ID and attach all matching offers to it.
+            const catalogueId = await identity(connection, entry, row.kind, { catalogue_id: row.id });
           await aggregate(connection, catalogueId);
         } else {
           entry.tmdbSearchRetryAfter = retry;
@@ -651,12 +668,25 @@ module.exports = function libraryWriter(decode) {
             [JSON.stringify(entry), row.id]);
         }
       });
+      } catch (error) {
+        // A single conflicting record must not block every later title.
+        signal?.throwIfAborted();
+        recordFailure = error;
+        await q(pool, "UPDATE vaultcast_stalker_library SET payload=JSON_SET(payload,'$.tmdbSearchRetryAfter',?,'$.tmdbMatchOutcome','request_error') WHERE id=?",
+          [now() + 900, row.id]);
+      }
+    }
+    if (recordFailure) {
+      const code = typeof recordFailure.code === 'string' && /^[A-Z][A-Z0-9_]{1,60}$/.test(recordFailure.code)
+        ? recordFailure.code : 'CATALOGUE_RECORD';
+      throw Object.assign(new Error('Some catalogue records were deferred for retry.'), { code });
     }
     return rows.length;
   }
   // Resolve titles outside the catalogue import transaction so provider
   // requests cannot hold database locks while an administrator controls jobs.
   async function refreshTitles(pool, signal) {
+    let recordFailure = null;
     const settings = await doc(pool, 'settings');
     if (!String(settings.posters?.tmdb_api_key || '').trim()) return 0;
     const rows = await q(pool,
@@ -670,51 +700,63 @@ module.exports = function libraryWriter(decode) {
       for (const row of batch) {
         signal?.throwIfAborted();
         const match = matches.get(String(row.tmdb_id));
-        await transaction(pool, async connection => {
-          const current = (await q(connection, 'SELECT title,payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
-          if (!current || String(current.tmdb_id) !== String(row.tmdb_id)) return;
-          const entry = parse(current.payload);
-          if (entry.tmdbTitleResolved && entry.tmdbDateChecked && entry.tmdbArtworkChecked &&
-              (!entry.catalogueCompact || entry.tmdbDetailsChecked)) return;
-          if (!match?.title) {
-            // Failed IDs should not block the rest of the catalogue.
-            entry.tmdbTitleRetryAfter = now() + 900;
-            await q(connection, 'UPDATE vaultcast_stalker_library SET payload=? WHERE id=?', [JSON.stringify(entry), row.id]);
-            return;
-          }
-          // Inspect the full provider title before replacing its display name.
-          entry.cam = !!entry.cam || [entry.providerTitle, entry.providerTitle ? '' : current.title,
-            entry.quality, entry.category].some(isCam);
-          if (!entry.providerTitle) entry.providerTitle = current.title;
-          entry.name = match.title;
-          entry.tmdbTitleResolved = 1;
-          entry.tmdbDateChecked = 1;
-          entry.tmdbArtworkChecked = 1;
-          if (entry.catalogueCompact) {
-            entry.tmdbDetailsChecked = 1;
-            for (const field of ['description','genres','actors','director'])
-              if (match[field]?.length) entry[field] = match[field];
-          }
-          if (match.poster) {
-            if (entry.poster && entry.poster !== match.poster && !entry.providerPoster) entry.providerPoster = entry.poster;
-            entry.poster = match.poster;
-          }
-          entry.release_date = match.releaseDate || null;
-          delete entry.tmdbTitleRetryAfter;
-          delete entry.tmdbMatchOutcome;
-          if (match.original) entry.o_name = match.original;
-          await q(connection, 'UPDATE vaultcast_stalker_library SET title=?,release_date=COALESCE(?,release_date),payload=? WHERE id=?',
-            [take(entry.name, 500), match.releaseDate || null, JSON.stringify(entry), row.id]);
-          if (entry.catalogueCompact && match.genres?.length) {
-            await q(connection, "DELETE FROM vaultcast_stalker_facets WHERE catalogue_id=? AND facet='genres'", [row.id]);
-            await q(connection, 'INSERT IGNORE INTO vaultcast_stalker_facets(catalogue_id,facet,value) VALUES ' +
-              match.genres.map(() => '(?,?,?)').join(','), match.genres.flatMap(value => [row.id, 'genres', value]));
-          }
-          if (current.year) await q(connection,
-            'INSERT IGNORE INTO vaultcast_stalker_aliases(catalogue_id,title_key,year) VALUES(?,?,?)',
-            [row.id, sha(title(entry.name)), current.year]);
-        });
+        try {
+          await transaction(pool, async connection => {
+            const current = (await q(connection, 'SELECT title,payload,tmdb_id,year FROM vaultcast_stalker_library WHERE id=? FOR UPDATE', [row.id]))[0];
+            if (!current || String(current.tmdb_id) !== String(row.tmdb_id)) return;
+            const entry = parse(current.payload);
+            if (entry.tmdbTitleResolved && entry.tmdbDateChecked && entry.tmdbArtworkChecked &&
+                (!entry.catalogueCompact || entry.tmdbDetailsChecked)) return;
+            if (!match?.title) {
+              // Failed IDs should not block the rest of the catalogue.
+              entry.tmdbTitleRetryAfter = now() + 900;
+              await q(connection, 'UPDATE vaultcast_stalker_library SET payload=? WHERE id=?', [JSON.stringify(entry), row.id]);
+              return;
+            }
+            // Inspect the full provider title before replacing its display name.
+            entry.cam = !!entry.cam || [entry.providerTitle, entry.providerTitle ? '' : current.title,
+              entry.quality, entry.category].some(isCam);
+            if (!entry.providerTitle) entry.providerTitle = current.title;
+            entry.name = match.title;
+            entry.tmdbTitleResolved = 1;
+            entry.tmdbDateChecked = 1;
+            entry.tmdbArtworkChecked = 1;
+            if (entry.catalogueCompact) {
+              entry.tmdbDetailsChecked = 1;
+              for (const field of ['description','genres','actors','director'])
+                if (match[field]?.length) entry[field] = match[field];
+            }
+            if (match.poster) {
+              if (entry.poster && entry.poster !== match.poster && !entry.providerPoster) entry.providerPoster = entry.poster;
+              entry.poster = match.poster;
+            }
+            entry.release_date = match.releaseDate || null;
+            delete entry.tmdbTitleRetryAfter;
+            delete entry.tmdbMatchOutcome;
+            if (match.original) entry.o_name = match.original;
+            await q(connection, 'UPDATE vaultcast_stalker_library SET title=?,release_date=COALESCE(?,release_date),payload=? WHERE id=?',
+              [take(entry.name, 500), match.releaseDate || null, JSON.stringify(entry), row.id]);
+            if (entry.catalogueCompact && match.genres?.length) {
+              await q(connection, "DELETE FROM vaultcast_stalker_facets WHERE catalogue_id=? AND facet='genres'", [row.id]);
+              await q(connection, 'INSERT IGNORE INTO vaultcast_stalker_facets(catalogue_id,facet,value) VALUES ' +
+                match.genres.map(() => '(?,?,?)').join(','), match.genres.flatMap(value => [row.id, 'genres', value]));
+            }
+            if (current.year) await q(connection,
+              'INSERT IGNORE INTO vaultcast_stalker_aliases(catalogue_id,title_key,year) VALUES(?,?,?)',
+              [row.id, sha(title(entry.name)), current.year]);
+          });
+        } catch (error) {
+          signal?.throwIfAborted();
+          recordFailure = error;
+          await q(pool, "UPDATE vaultcast_stalker_library SET payload=JSON_SET(payload,'$.tmdbTitleRetryAfter',?) WHERE id=?",
+            [now() + 900, row.id]);
+        }
       }
+    }
+    if (recordFailure) {
+      const code = typeof recordFailure.code === 'string' && /^[A-Z][A-Z0-9_]{1,60}$/.test(recordFailure.code)
+        ? recordFailure.code : 'CATALOGUE_RECORD';
+      throw Object.assign(new Error('Some catalogue records were deferred for retry.'), { code });
     }
     return rows.length;
   }

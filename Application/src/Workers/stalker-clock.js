@@ -122,8 +122,19 @@ module.exports = function startStalkerWorkers(root, db) {
       if (enrichmentEnabled && !catalogueBusy && !progressRunning && Date.now() >= nextProgress) {
         nextProgress = Date.now() + 6000;
         progressRunning = true;
-        void guarded.run(pool => enrichment.scanProgress(pool)).catch(() => {})
-          .finally(() => { progressRunning = false; });
+        void guarded.run(async pool => {
+          try {
+            await enrichment.scanProgress(pool);
+            const previous = await doc(pool, 'stalker-enrichment-scan-error');
+            if (previous.code) await save(pool, 'stalker-enrichment-scan-error', {});
+          } catch (error) {
+            const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{1,60}$/.test(error.code)
+              ? error.code : 'ERROR';
+            nextProgress = Date.now() + 60000;
+            console.warn('Stalker enrichment progress scan failed', { code });
+            await save(pool, 'stalker-enrichment-scan-error', { code, at: now() });
+          }
+        }).catch(() => {}).finally(() => { progressRunning = false; });
       }
       if (enrichmentEnabled && !titlesRunning && !catalogueBusy && Date.now() >= nextTitles) {
         nextTitles = Date.now() + 60000;
@@ -135,20 +146,39 @@ module.exports = function startStalkerWorkers(root, db) {
           const activity = { ...previous, state: 'running', started: now() };
           await save(pool, enrichment.activityKey, activity);
           let changed = false;
+          const failures = [];
+          const failure = (stage, error) => {
+            const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{1,60}$/.test(error.code)
+              ? error.code : error?.name === 'TypeError' ? 'TypeError' : 'ERROR';
+            failures.push({ stage, code });
+            console.warn('Stalker enrichment stage failed', { stage, code });
+          };
           try {
             signal.throwIfAborted();
             const library = require('../NodeApp/stalker-library-write')(db.services().decode);
-            const cleaned = await library.cleanExistingTitles(pool);
-            const matched = await library.matchMissingTmdb(pool, signal);
-            const count = await library.refreshTitles(pool, signal);
-            changed = !!(count || cleaned || matched);
-            if (!changed) nextTitles = Date.now() + 900000;
-            activity.state = 'idle';
+            // A legacy title repair must not prevent TMDB matching or enrichment.
+            for (const [stage, work] of [
+              ['title cleanup', () => library.cleanExistingTitles(pool)],
+              ['TMDB matching', () => library.matchMissingTmdb(pool, signal)],
+              ['TMDB metadata', () => library.refreshTitles(pool, signal)],
+            ]) {
+              signal.throwIfAborted();
+              try { if (await work()) changed = true; }
+              catch (error) { if (signal.aborted) throw error; failure(stage, error); }
+            }
+            activity.state = failures.length ? 'error' : 'idle';
+            if (!changed || failures.length) {
+              const delay = failures.some(f => f.code === 'TMDB_AUTH') ? 900000 :
+                failures.some(f => f.code === 'TMDB_RATE_LIMIT') ? 300000 : failures.length ? 60000 : 900000;
+              nextTitles = Date.now() + delay;
+            }
           } catch (error) {
             activity.state = signal.aborted ? 'stopped' : 'error';
+            if (!signal.aborted) failure('worker', error);
           } finally {
+            activity.failures = failures;
             activity.finished = now();
-            activity.revision = Number(previous.revision || 0) + (changed ? 1 : 0);
+            activity.revision = Number(previous.revision || 0) + (changed || failures.length ? 1 : 0);
             await save(pool, enrichment.activityKey, activity);
           }
         }).catch(() => {}).finally(() => { titlesRunning = false; titleController = null; });
