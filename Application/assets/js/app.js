@@ -6742,7 +6742,24 @@ try {
   }
   function viewStalkerVod(id){
     var parts=id.split(':'),feed=parts[1],itemId=parts.slice(2).join(':'),hint=state._stalkerVodHint,item=hint&&hint.feed===feed&&hint.item.id===itemId?hint.item:{id:itemId,name:'Provider video',kind:'vod',playable:true},attempt=0,stream=null,lookupToken=0,lookupPending=false,lookupMessage='',alternateLookup=Promise.resolve();
-    var wrap=h('div',{className:'live-channel-page stalker-vod-detail'}),hero=h('section',{className:'stalker-vod-hero'}),host=h('div',{className:'detail-player'}),status=h('p',{role:'status',className:'muted'}),watchButton=null,playbackTicket='',tmdbInfo=null,tmdbPending=false;
+    var wrap=h('div',{className:'live-channel-page stalker-vod-detail'}),hero=h('section',{className:'stalker-vod-hero'}),host=h('div',{className:'detail-player'}),status=h('p',{role:'status',className:'muted'}),watchButton=null,playbackTicket='',tmdbInfo=null,tmdbPending=false,versionLookup=null;
+    function loadVersions(){
+      if(versionLookup)return versionLookup;
+      versionLookup=new Promise(function(resolve,reject){
+        var timer=setTimeout(function(){reject(new Error('Connection lookup timed out.'));},15000);
+        liveApi('stalker_vod_versions','feed='+encodeURIComponent(feed)+'&id='+encodeURIComponent(itemId))
+          .then(function(value){clearTimeout(timer);resolve(value);},function(error){clearTimeout(timer);reject(error);});
+      }).then(function(result){
+        if(!current()||!result||!result.ok||!Array.isArray(result.sources))return;
+        var merged=new Map(),before=(item.sources||[]).length;
+        (item.sources||[]).concat(result.sources).forEach(function(src){if(src&&src.feed&&src.id)merged.set(src.feed+'|'+src.id,src);});
+        item.sources=Array.from(merged.values());
+        // Repaint the connection selector when discovery completes. The player
+        // lives in a separate element and is left untouched.
+        if(item.sources.length!==before&&!host.childNodes.length&&(!watchButton||!watchButton.disabled))paint();
+      }).catch(function(){});
+      return versionLookup;
+    }
     function current(){return wrap.isConnected&&state.liveChannel===id;}
     function stop(){attempt++;closePlayer();host.replaceChildren();status.textContent='Playback stopped.';}
     function watch(e){
@@ -6756,18 +6773,13 @@ try {
           Promise.resolve(promise).then(function(value){clearTimeout(timer);resolve(value);},function(error){clearTimeout(timer);reject(error);});
         });
       }
-      var versionLookup=boundedRequest(liveApi('stalker_vod_versions','feed='+encodeURIComponent(feed)+'&id='+encodeURIComponent(itemId)),15000)
-        .then(function(result){
-          if(!result||!result.ok||!Array.isArray(result.sources))return;
-          var merged=new Map();
-          (item.sources||[]).concat(result.sources).forEach(function(src){if(src&&src.feed&&src.id)merged.set(src.feed+'|'+src.id,src);});
-          item.sources=Array.from(merged.values());
-        }).catch(function(){});
+      var versionsReady=loadVersions();
       button.disabled=true;closePlayer();stopRadio();status.className='muted';
       function valid(){return current()&&mine===attempt&&!finished;}
       function exhausted(message){
         if(!valid())return;
         finished=true;button.disabled=false;closePlayer();status.className='bad';
+        paint();
         status.replaceChildren(document.createTextNode((message||'Playback failed.')+' All available versions were tried. Download the video to watch it instead. '));
         if(can('downloads_request')&&can('ingest_view')&&userAreaAllowed('library')){
           status.appendChild(h('button',{type:'button',className:'btn',text:'Download video',onClick:function(e){
@@ -6788,7 +6800,7 @@ try {
         var next=(item.sources||[]).find(function(src){return src&&src.feed&&src.id&&!tried.has(src.feed+'|'+src.id);});
         if(next){advance();return;}
         // Discovery can still be running when the first stream fails.
-        Promise.all([versionLookup,Promise.resolve(alternateLookup).catch(function(){}),
+        Promise.all([versionsReady,Promise.resolve(alternateLookup).catch(function(){}),
           Promise.resolve(item._stalkerEpisodeAlternates).catch(function(){return null;})]).then(function(results){
           if(!valid())return;
           if(Array.isArray(results[2])&&results[2].length){
@@ -7007,6 +7019,7 @@ try {
     // Reattach a still-playing Stalker video after returning from another tab.
     // This moves the same media element, preserving the provider session and position.
     var displayed=shell(wrap);
+    setTimeout(function(){if(current())loadVersions();},0);
     var resumed=restoreMiniVideo('stalker-vod:'+id,host);if(resumed)status.textContent='';
     else if(state.view!=='library-content'&&!(hint&&hint.feed===feed&&hint.item.id===itemId&&hint.detailsOnly))setTimeout(function(){if(current()&&watchButton)watchButton.click();},0);
     return displayed;
