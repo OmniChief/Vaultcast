@@ -492,8 +492,16 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
       const active = worker ? await readFile(join(runtime, 'stalker-library.active'), 'utf8').then(JSON.parse).catch(() => null) : null;
       const summary = enabled(request.query.summary);
       const activeFeeds = new Map(feeds.filter(feed => feed.enabled == null || enabled(feed.enabled)).map(feed => [feed.id, feed]));
+      // The folder editor only needs one connection and media type. Mutation
+      // responses use the same scope as reads so saving does not serialize every
+      // provider's folders while the client is waiting for confirmation.
+      const scope = request.method === 'POST' ? request.body?.folderStatusScope : request.query;
+      const scoped = !summary && typeof scope?.folderFeed === 'string' &&
+        activeFeeds.has(scope.folderFeed) && ['vod','series'].includes(scope.folderKind);
+      const scopeArgs = scoped ? [scope.folderFeed, scope.folderKind] : [];
       const [jobs] = await pool.execute(
-        'SELECT feed_id,kind,config,generation,status,processed,error,next_run,last_hash FROM vaultcast_stalker_jobs');
+        'SELECT feed_id,kind,config,generation,status,processed,error,next_run,last_hash FROM vaultcast_stalker_jobs' +
+        (scoped ? ' WHERE feed_id=? AND kind=?' : ''), scopeArgs);
       const selectionKey = 'stalker-catalogue-folder-selection', resetKey = 'stalker-catalogue-reset';
       const docs = await documents(pool, summary ? [resetKey] : [resetKey, selectionKey]);
       const foldersByJob = new Map();
@@ -504,7 +512,7 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
           ? "SELECT f.feed_id,f.kind,COUNT(*) AS total,SUM(f.status IN ('complete','skipped')) AS done" +
             scope + "WHERE f.folder_id<>'' GROUP BY f.feed_id,f.kind"
           : 'SELECT f.feed_id,f.kind,f.folder_id,f.title,f.status,f.next_page,f.processed,f.total,f.last_success,f.error,f.next_run' +
-            scope + "ORDER BY f.folder_id='*',f.folder_id");
+            scope + (scoped ? 'WHERE f.feed_id=? AND f.kind=? ' : '') + "ORDER BY f.folder_id='*',f.folder_id", summary ? [] : scopeArgs);
         for (const { feed_id, kind, ...data } of folders) {
           const key = feed_id + '/' + kind;
           if (!foldersByJob.has(key)) foldersByJob.set(key, []);
@@ -550,6 +558,7 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
       }
       for (const feed of activeFeeds.values()) {
         for (const kind of kinds) {
+          if (scoped && (feed.id !== scope.folderFeed || kind !== scope.folderKind)) continue;
           if (!seen.has(feed.id + '/' + kind)) sources.push({ feed_id: feed.id, kind, name: feed.name, scanned: 0,
             status: expired(feed.id) ? 'expired' : 'scan_required' });
         }

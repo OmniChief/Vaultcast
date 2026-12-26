@@ -7513,6 +7513,11 @@ try {
     host.appendChild(card);
     var sources=[],previous={},draft=null,draftKey='',timer=null,busy=false,dirty=false,refreshEpoch=0,openGroups={},filteredFolders=[];
     function key(){return feed.value+'/'+kind.value;}
+    function folderScope(){return {folderFeed:feed.value,folderKind:kind.value};}
+    function folderRequest(body){
+      body.folderStatusScope=folderScope();
+      return stalkerPost('stalker_catalogue_control',body);
+    }
     function draw(){
       if(!card.isConnected)return;
       var k=key(),source=sources.find(function(s){return s.feed_id===feed.value&&s.kind===kind.value;});
@@ -7578,22 +7583,25 @@ try {
     function refresh(){
       if(!card.isConnected)return;
       if(busy){clearTimeout(timer);timer=setTimeout(refresh,3000);return;}
-      var epoch=refreshEpoch;
-      liveApi('stalker_catalogue_status').then(function(data){
+      var epoch=++refreshEpoch,scope=folderScope();
+      liveApi('stalker_catalogue_status','folderFeed='+encodeURIComponent(scope.folderFeed)+'&folderKind='+encodeURIComponent(scope.folderKind)).then(function(data){
         if(!card.isConnected||epoch!==refreshEpoch)return;sources=data.sources||[];
         // Status polling must not rebuild checkboxes while an unsaved edit is
         // in progress. The current draft remains authoritative until Save.
         if(!dirty&&!busy)draw();
         clearTimeout(timer);
         if(sources.some(function(s){return ['queued','running','partial','waiting'].includes(s.status);}))timer=setTimeout(refresh,15000);
-      }).catch(function(error){if(card.isConnected)info.textContent=error.message;});
+      }).catch(function(error){if(card.isConnected&&epoch===refreshEpoch){info.className='bad';info.textContent=error.message;}});
     }
     search.oninput=draw;
-    feed.onchange=kind.onchange=function(){search.value='';draft=null;draftKey='';dirty=false;draw();};
+    feed.onchange=kind.onchange=function(){
+      clearTimeout(timer);refreshEpoch++;search.value='';draft=null;draftKey='';dirty=false;
+      sources=[];draw();info.className='muted';info.textContent='Loading saved folders…';refresh();
+    };
     discover.onclick=function(){
       if(busy||!feed.value)return;
       busy=true;refreshEpoch++;feed.disabled=kind.disabled=discover.disabled=true;draw();info.textContent='Fetching provider folder names…';
-      stalkerPost('stalker_catalogue_control',{operation:'discover',feed:feed.value,kind:kind.value}).then(function(data){
+      folderRequest({operation:'discover',feed:feed.value,kind:kind.value}).then(function(data){
         sources=data.sources||[];draft=null;draftKey='';dirty=false;
       }).then(function(){busy=false;draw();},function(error){
         busy=false;draw();info.className='bad';info.textContent=error.message;
@@ -7621,7 +7629,7 @@ try {
       if(!draft||busy)return;
       var chosenFeed=feed.value,chosenKind=kind.value,mode=draft.mode,ids=Array.from(draft.ids),confirmed=false;
       busy=true;refreshEpoch++;discover.disabled=feed.disabled=kind.disabled=true;draw();info.className='muted';info.textContent='Saving folder selection…';
-      stalkerPost('stalker_catalogue_control',{operation:'folders',feed:chosenFeed,kind:chosenKind,mode:mode,folders:ids}).then(function(data){
+      folderRequest({operation:'folders',feed:chosenFeed,kind:chosenKind,mode:mode,folders:ids}).then(function(data){
         var source=(data.sources||[]).find(function(s){return s.feed_id===chosenFeed&&s.kind===chosenKind;});
         var persisted=new Set(source&&source.folderIds||[]);
         if(!source||source.folderMode!==mode||(mode==='include'&&(persisted.size!==ids.length||ids.some(function(id){return !persisted.has(id);}))))
