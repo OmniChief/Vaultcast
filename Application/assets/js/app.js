@@ -7524,7 +7524,11 @@ try {
       if(source&&source.folders&&source.folders.length)previous[k]=source.folders;
       var folders=(source&&source.folders&&source.folders.length?source.folders:previous[k]||[]).filter(function(f){return f.folder_id&&f.folder_id!=='*';});
       if(draftKey!==k){draftKey=k;draft=null;dirty=false;}
-      if(!draft||!dirty)draft={mode:source&&['include','english'].includes(source.folderMode)?'include':'all',ids:new Set(source&&source.folderMode==='english'?(source.folders||[]).filter(function(f){return f.selected;}).map(function(f){return f.folder_id;}):(source&&source.folderIds||[]))};
+      if(!draft||!dirty){
+        var knownIds=new Set(folders.map(function(f){return String(f.folder_id);}));
+        var savedIds=source&&source.folderMode==='english'?(source.folders||[]).filter(function(f){return f.selected;}).map(function(f){return f.folder_id;}):(source&&source.folderIds||[]);
+        draft={mode:source&&['include','english'].includes(source.folderMode)?'include':'all',ids:new Set(savedIds.map(String).filter(function(id){return knownIds.has(id);}))};
+      }
       list.replaceChildren();
       var ready=!!source&&(folders.length>0||(source.folders||[]).some(function(f){return f.folder_id==='*';}));
       filteredFolders=[];
@@ -7627,7 +7631,10 @@ try {
     };
     save.onclick=function(){
       if(!draft||busy)return;
-      var chosenFeed=feed.value,chosenKind=kind.value,mode=draft.mode,ids=Array.from(draft.ids),confirmed=false;
+      var chosenFeed=feed.value,chosenKind=kind.value,mode=draft.mode,source=sources.find(function(s){return s.feed_id===feed.value&&s.kind===kind.value;});
+      var available=new Set((source&&source.folders||[]).map(function(f){return String(f.folder_id);}).filter(function(id){return id&&id!=='*';}));
+      var ids=mode==='include'?Array.from(draft.ids).map(String).filter(function(id){return available.has(id);}):[],confirmed=false;
+      if(mode==='include')draft.ids=new Set(ids);
       busy=true;refreshEpoch++;discover.disabled=feed.disabled=kind.disabled=true;draw();info.className='muted';info.textContent='Saving folder selection…';
       folderRequest({operation:'folders',feed:chosenFeed,kind:chosenKind,mode:mode,folders:ids}).then(function(data){
         var source=(data.sources||[]).find(function(s){return s.feed_id===chosenFeed&&s.kind===chosenKind;});
@@ -7635,7 +7642,18 @@ try {
         if(!source||source.folderMode!==mode||(mode==='include'&&(persisted.size!==ids.length||ids.some(function(id){return !persisted.has(id);}))))
           throw new Error('The provider folder selection could not be verified. Please try saving again.');
         sources=data.sources||[];draft=null;dirty=false;confirmed=true;
-      }).catch(function(error){info.className='bad';info.textContent=error.message;})
+      }).catch(function(error){
+        if(/Unknown provider folder/.test(error.message)){
+          return liveApi('stalker_catalogue_status','folderFeed='+encodeURIComponent(chosenFeed)+'&folderKind='+encodeURIComponent(chosenKind)).then(function(data){
+            sources=data.sources||[];
+            var latest=sources.find(function(s){return s.feed_id===chosenFeed&&s.kind===chosenKind;});
+            var valid=new Set((latest&&latest.folders||[]).map(function(f){return String(f.folder_id);}).filter(function(id){return id&&id!=='*';}));
+            if(draft&&draft.mode==='include')draft.ids=new Set(Array.from(draft.ids).filter(function(id){return valid.has(id);}));
+            info.className='bad';info.textContent='The provider folder list changed. Your remaining selections are kept. Review them and save again.';
+          }).catch(function(){info.className='bad';info.textContent=error.message;});
+        }
+        info.className='bad';info.textContent=error.message;
+      })
         .finally(function(){
           busy=false;discover.disabled=feed.disabled=kind.disabled=false;
           if(confirmed){draw();info.className='muted';info.textContent='Selection saved and verified · '+(mode==='all'?'all provider folders':ids.length+' named folders')+'.';clearTimeout(timer);timer=setTimeout(refresh,3000);}
