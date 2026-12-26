@@ -6,6 +6,9 @@ const { lockFile } = require('../Workers/file-lock');
 const { documents, enabled, now, sha } = require('./account-data');
 const { authorized } = require('./profile-policy');
 const { watchAchievements } = require('./watch-achievements');
+const stalkerStore = require('./stalker-store');
+const stalkerFeeds = require('./stalker-feeds');
+const { configHash } = require('./stalker-provider');
 
 const previousViews = "GREATEST(COALESCE(JSON_EXTRACT(payload,'$.viewings'),0), " +
   "CASE WHEN COALESCE(JSON_EXTRACT(payload,'$.watched'),0)=1 OR " +
@@ -47,6 +50,33 @@ async function refreshHome(root, pool, userId, time) {
 }
 
 module.exports = function mountProgress(app, prefix, { handle, json, unavailable, root }) {
+  // Resolve provider copies to a shared title before using the normal progress writer.
+  app.post(prefix + '/stalker_resume', (request, response, next) => {
+    if (!request.is('application/json')) return unavailable(response);
+    json(request, response, error => error ? unavailable(response) : next());
+  }, handle(async (request, response, pool, _bcrypt, settings, current) => {
+    if (!current.user || !authorized(response, current)) return;
+    const { feed: feedId, id, showId, season, episode } = request.body ?? {};
+    if (typeof feedId !== 'string' || typeof id !== 'string' ||
+        !/^(?:vod:[^:]{1,80}|series:[^:]{1,80}(?::[^:]{1,20})?)$/.test(id)) return unavailable(response);
+    const feeds = stalkerFeeds.savedFeeds(await stalkerStore.doc(pool, 'live_iptv'));
+    const feed = feeds.find(f => f.id === feedId && (f.enabled == null || stalkerStore.enabled(f.enabled)));
+    if (!feed) return unavailable(response);
+    const episodeId = id.startsWith('series:');
+    const lookup = episodeId ? String(showId ?? '') : id.slice(4);
+    const [rows] = await pool.execute(
+      'SELECT catalogue_id FROM vaultcast_stalker_offers WHERE feed_id=? AND kind=? AND item_id=? AND config=? LIMIT 1',
+      [feed.id, episodeId ? 'series' : 'vod', lookup, configHash(feed)]);
+    if (!rows.length && !episodeId) return unavailable(response);
+    const numbered = episodeId && /^\d{1,4}$/.test(String(season)) && /^\d{1,5}$/.test(String(episode));
+    const identity = rows.length && (!episodeId || numbered)
+      ? [rows[0].catalogue_id, ...(episodeId ? [String(season), String(episode)] : [])]
+      : [feed.id, id];
+    const key = sha('stalker-resume:' + JSON.stringify(identity));
+    const [saved] = await pool.execute('SELECT payload FROM vaultcast_progress WHERE user_id=? AND item_id=?',
+      [current.user.id, key]);
+    return response.json({ ok: true, key, progress: saved.length ? JSON.parse(saved[0].payload) : null });
+  }, true));
   app.post(prefix + '/progress', (request, response, next) => {
     if (!request.is('application/json')) return unavailable(response);
     json(request, response, error => error ? unavailable(response) : next());

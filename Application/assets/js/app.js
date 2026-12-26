@@ -6511,6 +6511,23 @@ try {
     closePlayer();stopRadio();
     var key='stalker-vod:'+context.id,alive=true,stream=null,xtream=String(source.url||'').indexOf('/live/xtream_stream?')!==-1,heartbeat=null,heartbeatBusy=false,transportFallback=false;
     var video=h('video',{id:'player-media',autoplay:true,playsinline:true,preload:'metadata'});
+    var resumeAt=Math.max(0,Number(context.resumeAt)||0),resumePending=resumeAt>0,lastSaved=0;
+    host._stalkerPosition=function(){return resumePending?resumeAt:Math.max(0,Number(video.currentTime)||0);};
+    function applyProviderResume(){
+      if(!alive||!resumePending||video.readyState<1)return;
+      if(Number.isFinite(video.duration)&&video.duration>0&&resumeAt>video.duration-10){resumePending=false;return;}
+      try{video.currentTime=resumeAt;resumePending=false;toast('Resuming at '+fmtResumeClock(resumeAt),{ms:2200});}catch(ignore){}
+    }
+    ['loadedmetadata','canplay','playing'].forEach(function(event){video.addEventListener(event,applyProviderResume);});
+    function saveProviderPosition(force){
+      if(!alive||resumePending)return;
+      var position=Number(video.currentTime)||0,duration=Number(video.duration)||0;
+      if(position>0&&Number.isFinite(duration)&&(force||Date.now()-lastSaved>5000)){
+        lastSaved=Date.now();if(context.onPosition)context.onPosition(position,duration);
+      }
+    }
+    video.addEventListener('timeupdate',function(){saveProviderPosition(false);});
+    video.addEventListener('pause',function(){saveProviderPosition(true);});
     video.setAttribute('webkit-playsinline','true');
     var frame=h('div',{id:'player-overlay',className:'player-overlay player-simple player-inline stalker-library-player'},[video]);
     frame._miniKey=key;frame._miniTitle=item.name||'Provider video';
@@ -6662,7 +6679,8 @@ try {
     }
     addCentrePlay(frame,video,play);
     function cleanupProvider(){
-      if(!alive)return;alive=false;
+      if(!alive)return;saveProviderPosition(true);alive=false;
+      delete host._stalkerPosition;
       removeDownloadedTrack();
       clearPlaybackTimer();clearInterval(nativeWatch);nativeWatch=null;
       if(frame._removeBarHandlers)frame._removeBarHandlers();
@@ -6762,9 +6780,11 @@ try {
     }
     function current(){return wrap.isConnected&&state.liveChannel===id;}
     function stop(){attempt++;closePlayer();host.replaceChildren();status.textContent='Playback stopped.';}
-    function watch(e){
+    function watch(e,fromStart){
       var button=e.currentTarget,mine=++attempt,serial=0,checking=false,finished=false;
       var tried=new Set(),activeFeed=feed,activeId=itemId;
+      var resumeAt=Number(item._stalkerResumePosition)||0,resumeKey='';
+      if(fromStart===true)resumeAt=0;
       // A TV reload or deep link may have no catalogue-card source list.
       // Recover versions from the shared server catalogue before declaring failure.
       function boundedRequest(promise,ms){
@@ -6789,6 +6809,7 @@ try {
       }
       function nextSource(message){
         if(!valid()||checking)return;
+        if(host._stalkerPosition)resumeAt=host._stalkerPosition();
         checking=true;status.className='muted';status.textContent='Trying the next available version...';
         function advance(){
           if(!valid())return;
@@ -6831,7 +6852,11 @@ try {
             }
           }
           startStalkerLibraryPlayer(host,result.source,item,{
-            id:id,nextEpisode:nextEpisode,onPlaybackFailure:failed,
+            id:id,nextEpisode:nextEpisode,onPlaybackFailure:failed,resumeAt:resumeAt,
+            onPosition:function(position,duration){
+              resumeAt=position;
+              if(resumeKey)postProgress(resumeKey,position,duration);
+            },
             subtitleMatch:function(){
               var series=!!(item.showName||item.kind==='series'||item.seasonId);
               var tmdb=tmdbInfo&&tmdbInfo.id||item.tmdb_id||'';
@@ -6846,7 +6871,17 @@ try {
           });
         }).catch(function(error){failed(error.message);});
       }
-      start(feed,itemId);
+      // Use the library progress store, with a server-resolved key shared by
+      // all copies of this title. Playback can still proceed if lookup fails.
+      boundedRequest(fetch(viewingApi+'/stalker_resume',{method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':'application/json','X-Vaultcast-Request':'same-origin'},
+        body:JSON.stringify({feed:feed,id:itemId,showId:item.showId,season:item.season,episode:item.episode})
+      }).then(function(response){return response.json();}),5000).then(function(result){
+        if(!result.ok)return;
+        resumeKey=result.key;
+        if(fromStart===true&&resumeKey)postProgress(resumeKey,0,0);
+        if(fromStart!==true&&!resumeAt)resumeAt=resumePositionFor({progress:result.progress},null);
+      }).catch(function(){}).finally(function(){if(valid())start(feed,itemId);});
     }
     function paint(){
       // Multiple matching provider copies are carried from the catalogue to this page.
@@ -6861,8 +6896,9 @@ try {
         });
         function switchSource(next){
           if(!next||String(next.feed)===String(feed)&&String(next.id)===String(itemId))return;
+          var position=host._stalkerPosition?host._stalkerPosition():Number(item._stalkerResumePosition)||0;
           attempt++;closePlayer();
-          playStalkerItem(next.feed,Object.assign({},item,next,{sources:copies}),null);
+          playStalkerItem(next.feed,Object.assign({},item,next,{sources:copies,_stalkerResumePosition:position}),null);
         }
         selector.onchange=function(){switchSource(copies[Number(selector.value)]);};
         var tryNext=h('button',{type:'button',className:'btn ghost',text:'Try next',title:'Try the next available connection',
@@ -6929,7 +6965,7 @@ try {
         h('div',{className:'stalker-vod-detail-copy'},[
           tmdbCard||h('h1',{text:item.name}),
           navButtons,sourceControls,lookupNote,
-          h('div',{className:'row-actions'},[favourite,watchButton,download,addLibrary,fixMatch,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})])
+          h('div',{className:'row-actions'},[favourite,watchButton,h('button',{className:'btn ghost',type:'button',text:'Start from beginning',onClick:function(){watch({currentTarget:watchButton},true);}}),download,addLibrary,fixMatch,stalkerCheckButton(feed,itemId,item.kind||'vod',status),h('button',{className:'btn ghost',text:'Stop playback',onClick:stop})])
         ])
       );
     }
