@@ -6783,7 +6783,7 @@ try {
     function watch(e,fromStart){
       var button=e.currentTarget,mine=++attempt,serial=0,checking=false,finished=false;
       var tried=new Set(),activeFeed=feed,activeId=itemId;
-      var resumeAt=Number(item._stalkerResumePosition)||0,resumeKey='';
+      var resumeAt=Number(item._stalkerResumePosition)||0,resumeKey='',resumeLookup;
       if(fromStart===true)resumeAt=0;
       // A TV reload or deep link may have no catalogue-card source list.
       // Recover versions from the shared server catalogue before declaring failure.
@@ -6839,6 +6839,7 @@ try {
         closePlayer();status.className='muted';status.textContent='Connecting to version '+tried.size+'...';
         function failed(message){if(valid()&&run===serial)nextSource(message);}
         boundedRequest(stalkerPost('stalker_play',{feed:sourceFeed,kind:sourceId.indexOf('series:')===0?'series':'vod',id:sourceId}),60000).then(function(result){
+          return resumeLookup.then(function(){
           if(!valid()||run!==serial)return;
           var ticketMatch=String(result.source&&result.source.url||'').match(/[?&]ticket=([a-f0-9]{32})(?:&|$)/i);
           playbackTicket=ticketMatch?ticketMatch[1]:'';
@@ -6869,11 +6870,12 @@ try {
             onEnded:function(){if(valid()&&run===serial&&nextEpisode)playStalkerItem(feed,nextEpisode,null);},
             onReturn:function(){openLiveChannel(id);}
           });
+          });
         }).catch(function(error){failed(error.message);});
       }
       // Use the library progress store, with a server-resolved key shared by
       // all copies of this title. Playback can still proceed if lookup fails.
-      boundedRequest(fetch(viewingApi+'/stalker_resume',{method:'POST',credentials:'same-origin',
+      resumeLookup=boundedRequest(fetch(viewingApi+'/stalker_resume',{method:'POST',credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-Vaultcast-Request':'same-origin'},
         body:JSON.stringify({feed:feed,id:itemId,showId:item.showId,season:item.season,episode:item.episode})
       }).then(function(response){return response.json();}),5000).then(function(result){
@@ -6881,7 +6883,9 @@ try {
         resumeKey=result.key;
         if(fromStart===true&&resumeKey)postProgress(resumeKey,0,0);
         if(fromStart!==true&&!resumeAt)resumeAt=resumePositionFor({progress:result.progress},null);
-      }).catch(function(){}).finally(function(){if(valid())start(feed,itemId);});
+      }).catch(function(){});
+      // Resolve the provider while loading progress so the two waits overlap.
+      start(feed,itemId);
     }
     function paint(){
       // Multiple matching provider copies are carried from the catalogue to this page.
@@ -10093,9 +10097,13 @@ try {
   }
   function mountLibraryStreams(host,id,kind){
     var owner=state.user&&state.user.id, browser=null;
+    if(!state._streamCataloguePages||state._streamCataloguePages.owner!==owner)
+      state._streamCataloguePages={owner:owner,pages:new Map()};
+    var pageCache=state._streamCataloguePages.pages;
     function current(){return host.isConnected&&state.view==='section'&&state.section===id&&owner===(state.user&&state.user.id);}
     function open(source,item){
       if(!current())return;
+      if(browser)state._libraryStreamPosition={id:id,owner:owner,snapshot:browser.snapshot()};
       if(item.playable){
         state._stalkerVodHint={feed:source,item:item,detailsOnly:true};
         openLibraryStalkerContent(id,'vod',source,item.id);return;
@@ -10148,7 +10156,7 @@ try {
     var saved=state._libraryStreamSeries;
     function start(){
       if(!current())return;
-      browser=window.VaultcastStalkerVod(host,{h:h,api:liveApi,owner:owner,connections:[],excludeLocal:true,libraryMode:true,
+      browser=window.VaultcastStalkerVod(host,{h:h,api:liveApi,owner:owner,pageCache:pageCache,connections:[],excludeLocal:true,libraryMode:true,
         mountToolbar:function(toolbar){
           var bar=host.parentElement&&host.parentElement.querySelector('.library-source-bar');
           if(!bar)return;
@@ -10174,7 +10182,11 @@ try {
         toggle:function(item,tab){return browser.toggleFavourite(item,tab,item._stalkerLanguage,item._stalkerFolder);}
       };
       if(saved&&saved.id===id&&kind==='series')showSeries(saved.source,saved.item);
-      else browser.show(kind);
+      else {
+        var position=state._libraryStreamPosition;
+        state._libraryStreamPosition=null;
+        browser.show(kind,position&&position.id===id&&position.owner===owner?position.snapshot:null);
+      }
     }
     if(window.VaultcastStalkerVod)setTimeout(start,0);
     else {

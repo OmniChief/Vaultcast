@@ -1352,7 +1352,27 @@ window.VaultcastStalkerVod=function(host,options){
   var filters=Object.assign({},defaults),offset=0,items=[],more=false,loading=false,positions={},providerMode='folders';
   var grid,status,next,previous,filterHost,search,filterLabel,filterPanel,facetData={},years=[];
   var extraFilters=new Set();
-  var pageCache=new Map(),filterCache={};
+  var pageCache=options.pageCache||new Map(),pendingPages=new Map(),filterCache={},filterSignature='';
+  function getPage(params,refresh){
+    var key=params.toString(),cached=pageCache.get(key);
+    if(!refresh&&cached&&Date.now()-cached.time<120000)return Promise.resolve(cached.data);
+    if(pendingPages.has(key))return pendingPages.get(key);
+    var request=options.api('stalker_vod_catalogue',key).then(function(data){
+      if(data&&data.ok){
+        pageCache.delete(key);pageCache.set(key,{time:Date.now(),data:data});
+        while(pageCache.size>16)pageCache.delete(pageCache.keys().next().value);
+      }
+      return data;
+    }).finally(function(){pendingPages.delete(key);});
+    pendingPages.set(key,request);return request;
+  }
+  function prefetchNext(token){
+    if(!more||(navigator.connection&&navigator.connection.saveData)||(navigator.deviceMemory&&navigator.deviceMemory<=2))return;
+    var params=new URLSearchParams(Object.assign({indexed:'1',kind:kind,offset:String(offset+48)},filters));
+    var run=function(){if(alive(token))getPage(params,false).catch(function(){});};
+    if(window.requestIdleCallback)window.requestIdleCallback(run,{timeout:3000});
+    else setTimeout(run,750);
+  }
   function alive(token){return active&&mode==='catalogue'&&token===generation&&host.isConnected&&options.current();}
   function stop(){active=false;generation++;clearTimeout(timer);legacy.stop();}
   function snapshot(){if(mode==='provider')return providerMode==='favourites'?{kind:kind,favourites:true}:legacy.snapshot();return {catalogue:true,kind:kind,filters:Object.assign({},filters),offset:offset,scrollY:window.scrollY||0};}
@@ -1467,14 +1487,15 @@ window.VaultcastStalkerVod=function(host,options){
   function load(scroll,refresh){
     clearTimeout(timer);var token=++generation;loading=true;status.hidden=false;status.textContent='Loading catalogue…';grid.setAttribute('aria-busy','true');next.disabled=true;previous.disabled=true;
     var params=new URLSearchParams(Object.assign({indexed:'1',kind:kind,offset:String(offset)},filters));
-    var key=params.toString(),cached=pageCache.get(key),now=Date.now();
-    var request=!refresh&&cached&&now-cached.time<15000?Promise.resolve(cached.data):options.api('stalker_vod_catalogue',key).then(function(data){
-      if(alive(token)&&data&&data.ok){pageCache.delete(key);pageCache.set(key,{time:Date.now(),data:data});while(pageCache.size>8)pageCache.delete(pageCache.keys().next().value);filterCache[kind]={time:Date.now(),facets:data.facets||{},years:data.years||[]};}
-      return data;
-    });
+    var request=getPage(params,refresh);
     request.then(function(data){
       if(!alive(token))return;if(!data||!data.ok)throw Error(data&&data.error||'Could not load the catalogue.');
-      items=(data.items||[]).filter(function(item){return !options.excludeLocal||!item.local;});more=!!data.hasMore;var choices=filterCache[kind];facetData=choices&&Date.now()-choices.time<300000?choices.facets:data.facets||{};years=choices&&Date.now()-choices.time<300000?choices.years:data.years||[];renderFilters();grid.replaceChildren();items.forEach(function(item){grid.appendChild(card(item));});
+      items=(data.items||[]).filter(function(item){return !options.excludeLocal||!item.local;});more=!!data.hasMore;
+      var choices=filterCache[kind];facetData=choices&&Date.now()-choices.time<300000?choices.facets:data.facets||{};years=choices&&Date.now()-choices.time<300000?choices.years:data.years||[];
+      if(!choices||Date.now()-choices.time>=300000)filterCache[kind]={time:Date.now(),facets:facetData,years:years};
+      var signature=JSON.stringify([kind,facetData,years,filters]);
+      if(signature!==filterSignature){filterSignature=signature;renderFilters();}
+      grid.replaceChildren();items.forEach(function(item){grid.appendChild(card(item));});
       status.hidden=!!options.libraryMode&&items.length>0;
       var filtered=Object.keys(filters).some(function(k){return filters[k]!==defaults[k]&&k!=='sort';});
       status.textContent=items.length?(data.trending?'Trending + Popular · ':data.popular?'TMDB Popular · ':'')+'Titles '+(offset+1)+'–'+(offset+items.length):
@@ -1485,6 +1506,7 @@ window.VaultcastStalkerVod=function(host,options){
         filters=Object.assign({},defaults);search.value='';offset=0;syncLetters();renderFilters();load();
       }}));
       next.disabled=!more;previous.disabled=offset===0;
+      prefetchNext(token);
       if(typeof scroll==='number')requestAnimationFrame(function(){if(alive(token))window.scrollTo(0,scroll);});
     }).catch(function(error){if(alive(token)){grid.replaceChildren();status.textContent=error.message;grid.appendChild(h('button',{type:'button',className:'btn',text:'Retry',onClick:function(){load(undefined,true);}}));previous.disabled=offset===0;}}).finally(function(){if(alive(token)){loading=false;grid.setAttribute('aria-busy','false');}});
   }
