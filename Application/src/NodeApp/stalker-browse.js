@@ -34,7 +34,7 @@ async function recoverCam(pool, data, feeds) {
   if (!ids.length) return data;
   const rows = await q(pool,
     'SELECT o.catalogue_id,o.feed_id,o.config,o.payload,s.payload AS raw,s.category FROM vaultcast_stalker_offers o FORCE INDEX (offer_title) ' +
-    'LEFT JOIN vaultcast_stalker_staging s ON s.feed_id=o.feed_id AND s.kind=o.kind ' +
+    'LEFT JOIN vaultcast_stalker_staging s FORCE INDEX (PRIMARY) ON s.feed_id=o.feed_id AND s.kind=o.kind ' +
     'AND s.generation=o.generation AND s.item_id=o.item_id WHERE o.available=1 AND o.catalogue_id IN (' +
     ids.map(() => '?').join(',') + ')', ids);
   const active = new Map(feeds.map(feed => [feed.id, feed])), offers = new Map();
@@ -211,11 +211,11 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
       .map(f => f.value).filter(value => englishGenres([value]).some(g => requested.includes(g)))])];
     if (!aliases.length) where.push('1=0');
     else {
-      // Start with the facet lookup index and deduplicate aliases before
-      // joining titles. This avoids checking every title for each genre.
-      join = ' JOIN (SELECT DISTINCT catalogue_id FROM vaultcast_stalker_facets FORCE INDEX (facet_lookup) WHERE facet=? AND value IN (' +
-        aliases.map(() => '?').join(',') + ')) genre_ids ON genre_ids.catalogue_id=c.id';
-      joinArgs.push('genres', ...aliases);
+      // Walk titles in display order and probe each title's facets by primary
+      // key. LIMIT can then stop early without materialising every genre ID.
+      where.push('(SELECT 1 FROM vaultcast_stalker_facets g FORCE INDEX (PRIMARY) WHERE g.catalogue_id=c.id AND g.facet=? AND g.value IN (' +
+        aliases.map(() => '?').join(',') + ') LIMIT 1) IS NOT NULL');
+      args.push('genres', ...aliases);
     }
   }
   for (const [param, facet] of Object.entries({
@@ -253,7 +253,8 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
     (position ? '(' + position + '=0),' + position + ',' : '') +
     (opts.sort === 'newest' ? 'c.release_date IS NULL,c.release_date DESC,c.year DESC,' : opts.sort === 'oldest' ? 'c.release_date IS NULL,c.release_date ASC,c.year ASC,' : '') +
     'c.title ASC,c.id';
-  const yearIndex = /^(19|20)\d{2}$/.test(opts.year ?? '') ? ' FORCE INDEX (library_year)' : '';
+  const yearIndex = /^(19|20)\d{2}$/.test(opts.year ?? '') ? ' FORCE INDEX (library_year)' :
+    opts.genre && !ranking && !['newest', 'oldest'].includes(opts.sort) ? ' FORCE INDEX (library_title_full)' : '';
   const page =
     'SELECT c.id FROM vaultcast_stalker_library c' + yearIndex +
     join +
@@ -405,7 +406,9 @@ async function indexedPage(pool, root, feeds, opts, libraryAllowed, decode) {
       return data;
     }
   }
-  const data = await recoverCam(pool, await queryIndexed(pool, root, feeds, opts, libraryAllowed, decode), feeds);
+  // Published cards already carry the preferred source and CAM flag. Resolve
+  // full provider/staging details when opening a title, outside the browse path.
+  const data = await queryIndexed(pool, root, feeds, opts, libraryAllowed, decode);
   if (commonPage(opts) && libraryAllowed && data.ok) {
     await save(pool, preparedKey(kind, opts.sort, Number(opts.offset || 0)), {
       signature: feedSignature(feeds), created: Date.now(), enriched: true, data,
