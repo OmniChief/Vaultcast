@@ -192,6 +192,12 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
   const where = ['c.kind=?'],
     args = [kind],
     joinArgs = [];
+  // Missing availability means playable titles only. An explicit 'all'
+  // retains unavailable catalogue records for users who request them.
+  if (opts.availability !== 'all') {
+    where.push('c.available=?');
+    args.push(Number(opts.availability !== 'unavailable'));
+  }
   const term = take(library.text(opts.q), 160);
   if (term) {
     where.push("c.title LIKE ? ESCAPE '!'");
@@ -205,8 +211,11 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
       .map(f => f.value).filter(value => englishGenres([value]).some(g => requested.includes(g)))])];
     if (!aliases.length) where.push('1=0');
     else {
-      where.push('EXISTS (SELECT 1 FROM vaultcast_stalker_facets g WHERE g.catalogue_id=c.id AND g.facet=? AND g.value IN (' + aliases.map(() => '?').join(',') + '))');
-      args.push('genres', ...aliases);
+      // Start with the facet lookup index and deduplicate aliases before
+      // joining titles. This avoids checking every title for each genre.
+      join = ' JOIN (SELECT DISTINCT catalogue_id FROM vaultcast_stalker_facets FORCE INDEX (facet_lookup) WHERE facet=? AND value IN (' +
+        aliases.map(() => '?').join(',') + ')) genre_ids ON genre_ids.catalogue_id=c.id';
+      joinArgs.push('genres', ...aliases);
     }
   }
   for (const [param, facet] of Object.entries({
@@ -235,10 +244,6 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
     where.push('c.year=?');
     args.push(Number(opts.year));
   }
-  if (['available', 'unavailable'].includes(opts.availability)) {
-    where.push('c.available=?');
-    args.push(Number(opts.availability === 'available'));
-  }
   // Rank matching titles first; the rest of the available catalogue remains
   // browsable in title order after the TMDB results.
   const rankedIds = (ranking ?? []).filter(id => /^[a-f0-9]{32}$/.test(id));
@@ -248,8 +253,9 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
     (position ? '(' + position + '=0),' + position + ',' : '') +
     (opts.sort === 'newest' ? 'c.release_date IS NULL,c.release_date DESC,c.year DESC,' : opts.sort === 'oldest' ? 'c.release_date IS NULL,c.release_date ASC,c.year ASC,' : '') +
     'c.title ASC,c.id';
+  const yearIndex = /^(19|20)\d{2}$/.test(opts.year ?? '') ? ' FORCE INDEX (library_year)' : '';
   const page =
-    'SELECT c.id FROM vaultcast_stalker_library c' +
+    'SELECT c.id FROM vaultcast_stalker_library c' + yearIndex +
     join +
     ' WHERE ' +
     where.join(' AND ') +
@@ -276,7 +282,7 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
           exclusion + ' ORDER BY title,id LIMIT ' + (49 - ids.length) + ' OFFSET ' + remainingOffset,
         [kind, ...ranked]);
       ids.push(...extra.map(row => row.id));
-      if (ids.length < 49) {
+      if (ids.length < 49 && opts.availability === 'all') {
         // Only count the available remainder when paging beyond it.
         let unavailableOffset = 0;
         if (remainingOffset) {
@@ -351,24 +357,25 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
 // Shared pages are prepared in the worker. Hide library matches from viewers
 // without library permission before returning a page.
 function preparedKey(kind, sort, offset) {
-  return 'stalker-prepared-v3:' + kind + ':' + sort + ':' + offset;
+  return 'stalker-prepared-v4:' + kind + ':' + sort + ':' + offset;
 }
 function feedSignature(feeds) {
   return sha(JSON.stringify(feeds.map(feed => [feed.id, configHash(feed)]).sort((a,b) => a[0].localeCompare(b[0]))));
 }
 function rankedPage(opts) {
   return ['trending', 'popular'].includes(opts.sort) &&
-    !['q','language','audience','genre','year','letter','availability'].some(key => opts[key]);
+    !['q','language','audience','genre','year','letter'].some(key => opts[key]) &&
+    (!opts.availability || opts.availability === 'all');
 }
 function commonPage(opts) {
-  return rankedPage(opts) && [0, 48, 96].includes(Number(opts.offset || 0));
+  return rankedPage(opts) && !opts.availability && [0, 48, 96].includes(Number(opts.offset || 0));
 }
 // Prepared pages are shared by all viewers. Keep a short process cache too,
 // including in-flight requests, so simultaneous opens share the same work.
 const catalogueCache = new Map();
 async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
-  if (!commonPage(opts)) return indexedPage(pool, root, feeds, opts, libraryAllowed, decode);
-  const key = JSON.stringify([feedSignature(feeds), !!libraryAllowed, opts.kind, opts.sort, Number(opts.offset || 0)]);
+  const key = JSON.stringify([feedSignature(feeds), !!libraryAllowed, opts.kind, opts.sort,
+    Number(opts.offset || 0), ...['q','language','audience','genre','year','letter','availability'].map(k => String(opts[k] || ''))]);
   const cachedPage = catalogueCache.get(key);
   if (cachedPage && cachedPage.expires > Date.now()) return cachedPage.request;
   const entry = { expires: Date.now() + 60000 };

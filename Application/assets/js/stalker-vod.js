@@ -1399,7 +1399,7 @@ window.VaultcastStalkerVod=function(host,options){
     var optional={
       language:['Audio language',choices('languages','Any audio language')],
       audience:['Audience',choices('audienceLanguages','Any audience')],
-      availability:['Availability',[['','Any availability'],['available','Available'],['unavailable','Unavailable']]],
+      availability:['Availability',[['','Available only'],['all','All titles'],['unavailable','Unavailable only']]],
       letter:['First letter',[['','Any letter']].concat('ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map(function(l){return [l,l];}))],
     };
     Object.keys(optional).forEach(function(key){if(filters[key])extraFilters.add(key);});
@@ -1444,7 +1444,7 @@ window.VaultcastStalkerVod=function(host,options){
       select('Intended audience','audience',choices('audienceLanguages','All audience languages')),
       select('Genre','genre',choices('genres','All genres')),
       select('Release year','year',[['','All years']].concat(years.map(function(y){return [String(y),String(y)];}))),
-      select('Availability','availability',[['','All titles'],['available','Available from providers'],['unavailable','Unavailable from providers']]),
+      select('Availability','availability',[['','Available only'],['all','All titles'],['unavailable','Unavailable only']]),
       select('Sort','sort',[['trending','Trending, then Popular'],['popular','TMDB Popular'],['title','Title A–Z'],['newest','Newest first'],['oldest','Oldest first']]),
       h('button',{className:'btn ghost',type:'button',text:'Clear filters',onClick:function(){Object.keys(filters).forEach(function(k){filters[k]=k==='sort'?defaults.sort:'';});search.value='';offset=0;syncLetters();renderFilters();load();}})
     );
@@ -1551,7 +1551,7 @@ window.VaultcastStalkerVod=function(host,options){
     if(mode==='catalogue'&&active)positions[kind]=snapshot();
     stop();mode='catalogue';active=true;kind=value;
     var position=saved||positions[kind]||{};
-    filters=Object.assign({},defaults,position.filters);offset=position.offset||0;items=[];
+    filters=Object.assign({},defaults,position.filters);if(filters.availability==='available')filters.availability='';offset=position.offset||0;items=[];
     facetData=filterCache[kind]?.facets||{};years=filterCache[kind]?.years||[];
     render();load(position.scrollY);
   }
