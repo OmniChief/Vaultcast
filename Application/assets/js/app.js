@@ -6370,7 +6370,15 @@ try {
   }
   function paintChannelInformation(ch){
     var host=document.getElementById('live-channel-information');if(!host)return;
-    var nn=progNowAndNext(ch),copy=h('div',{className:'live-channel-copy'},[h('span',{className:'eyebrow',text:ch.provider==='stalker'?'Stalker':ch.kind==='iptv'?'IPTV':'Relay'}),h('h1',{text:ch.name}),h('p',{className:'muted',text:ch.slogan||'Live television'}),h('h2',{text:nn.now?nn.now.title:'On air'}),nn.now&&nn.now.subtitle?h('p',{text:nn.now.subtitle}):null,h('div',{className:'row-actions'},[shareButton(function(){return liveChannelPath(ch.id);},'Copy channel link'),can('iptv_manage')&&ch.kind==='iptv'&&ch.provider!=='stalker'&&!ch.automaticLineup?h('button',{className:'btn',text:'Match programme guide',onClick:function(){matchChannelEpg(ch.iptvId||ch.id.replace(/^iptv:/,''));}}):null])]);
+    var nn=progNowAndNext(ch),now=nn.now,description=now&&(now.description||now.desc||now.summary||now.overview),copy=h('div',{className:'live-channel-copy'},[
+      h('span',{className:'eyebrow',text:ch.provider==='stalker'?'Stalker':ch.kind==='iptv'?'IPTV':'Relay'}),
+      h('h1',{text:ch.name}),h('p',{className:'muted',text:ch.slogan||'Live television'}),
+      h('h2',{text:now?now.title:'On air'}),
+      now&&now.subtitle?h('p',{className:'live-channel-episode',text:now.subtitle}):null,
+      now&&now.startUnix&&now.endUnix?h('p',{className:'muted',text:fmtClock(now.startUnix)+' – '+fmtClock(now.endUnix)+' · '+fmtLeft(now.endUnix)}):null,
+      description?h('p',{className:'live-channel-description',text:description}):null,
+      h('div',{className:'row-actions'},[shareButton(function(){return liveChannelPath(ch.id);},'Copy channel link'),can('iptv_manage')&&ch.kind==='iptv'&&ch.provider!=='stalker'&&!ch.automaticLineup?h('button',{className:'btn',text:'Match programme guide',onClick:function(){matchChannelEpg(ch.iptvId||ch.id.replace(/^iptv:/,''));}}):null])
+    ]);
     host.replaceChildren(h('div',{className:'live-channel-summary'},[h('div',{className:'live-channel-art'},[chanLogoEl(ch)]),copy]),h('section',{className:'live-channel-guide'},[h('h2',{text:'On this channel'}),guideEl([ch])]));
   }
   function matchChannelEpg(id){
@@ -8093,9 +8101,9 @@ try {
   }
   function unifiedGuidePick(channels,id,programme){
     if(programme){
-      var title=guideAvailabilityTitle(programme),matches=guideAvailabilityCache[guideAvailabilityKey(title)];
-      if(title&&matches&&matches.result&&(matches.result.library||matches.result.streaming)){runGlobalSearch(title);return;}
-      unifiedGuidePick(channels,id,null);
+      var now=Date.now(),start=Number(programme.startUnix)||0,end=Number(programme.endUnix)||0;
+      if(start<=now&&end>now){openLiveChannel(id);return;}
+      openGuideProgrammeInfo(channels,id,programme);
       return;
     }
     var ch=channels.find(function(c){return c.id===id;});
@@ -8104,6 +8112,37 @@ try {
       playStalkerItem(source.feed,{id:source.id,kind:'live',name:ch.name,sources:ch._unifiedSources,_fromUnifiedGuide:true,
         _guide:{programs:ch.programs||[]}},null);
     }else openLivePlayer(id);
+  }
+  function openGuideProgrammeInfo(channels,id,programme){
+    var channel=channels.find(function(item){return item.id===id;});
+    if(!channel)return;
+    var meta=parseProgMeta(programme||{}),title=String(meta.showTitle||programme.title||'Programme').trim();
+    var description=String(programme.description||programme.desc||programme.summary||programme.overview||meta.description||'').trim();
+    var episode=String(meta.episodeTitle||programme.subtitle||'').trim(),episodeLabel=seasonEpisodeLabel(meta);
+    var start=Number(programme.startUnix)||0,end=Number(programme.endUnix)||0;
+    window.VaultcastHub.modal('Programme information',function(body,close){
+      body.classList.add('guide-programme-modal');
+      var availability=h('p',{className:'guide-programme-availability muted',role:'status',text:'Checking your library and streaming catalogue…'});
+      var actions=h('div',{className:'row-actions guide-programme-actions'});
+      var info=h('div',{className:'guide-programme-info'},[
+        h('div',{className:'guide-programme-channel'},[chanLogoEl(channel),h('span',{text:channel.number+' · '+channel.name})]),
+        h('h2',{text:title}),episode?h('h3',{className:'muted',text:episode}):null,
+        episodeLabel?h('p',{className:'muted',text:episodeLabel}):null,
+        start&&end?h('p',{className:'guide-programme-time',text:fmtClock(start)+' – '+fmtClock(end)+' · '+Math.max(1,Math.round((end-start)/60000))+' min'}):null,
+        description?h('p',{className:'guide-programme-description',text:description}):null,
+        availability,actions
+      ]);
+      actions.appendChild(h('button',{className:'btn',type:'button',text:'Watch channel live',onClick:function(){close();openLiveChannel(id);}}));
+      body.appendChild(info);
+      guideAvailability(title).then(function(result){
+        if(!availability.isConnected)return;
+        if(result.library&&result.streaming)availability.textContent='Available in your library and on a connected streaming service.';
+        else if(result.library)availability.textContent='Available in your library.';
+        else if(result.streaming)availability.textContent='Available on a connected streaming service.';
+        else availability.textContent='No local or connected streaming match found.';
+        if(result.library||result.streaming)actions.insertBefore(h('button',{className:'btn primary',type:'button',text:'Watch now from the beginning',onClick:function(){close();runGlobalSearch(title);}}),actions.firstChild);
+      }).catch(function(){if(availability.isConnected)availability.textContent='Availability could not be checked right now.';});
+    });
   }
   function iptvPageControls(total){
     var page=live.page,pages=Math.ceil(total/IPTV_PAGE_SIZE);

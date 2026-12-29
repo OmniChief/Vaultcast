@@ -3477,6 +3477,15 @@ html[data-motion="reduced"] .vca-overall span,html[data-motion="reduced"] .vca-b
 .iptv-country-flag { font-size:1.65rem; line-height:1; }
 .iptv-country-name { font-weight:700; }
 .iptv-country-count { font-size:.82rem; }
+.guide-programme-info { display:grid; gap:12px; }
+.guide-programme-channel { display:flex; align-items:center; gap:10px; color:var(--muted); font-size:.85rem; }
+.guide-programme-channel .chan-logo,.guide-programme-channel .chan-mono { width:34px; height:34px; object-fit:contain; }
+.guide-programme-info h2,.guide-programme-info h3,.guide-programme-info p { margin:0; }
+.guide-programme-info h2 { font-size:clamp(1.35rem,3vw,2rem); }
+.guide-programme-time { font-variant-numeric:tabular-nums; }
+.guide-programme-description { line-height:1.65; white-space:pre-line; }
+.guide-programme-availability { padding:10px 12px; border:1px solid var(--border); border-radius:10px; background:rgba(255,255,255,.03); }
+.guide-programme-actions { margin-top:4px; }
 @media(max-width:560px) {
   .iptv-country-picker { gap:8px; padding-top:4px; }
   .iptv-country-current { min-width:0; flex:1; justify-content:center; gap:7px; padding:7px 9px; }

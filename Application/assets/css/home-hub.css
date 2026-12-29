@@ -1036,3 +1036,4 @@ body[data-motion="reduced"] .billboard .billboard-copy,body[data-motion="reduced
 .billboard .billboard-copy>.row-actions>.btn{flex:0 0 auto;width:auto;min-width:144px;max-width:100%;box-sizing:border-box;white-space:nowrap}
 .billboard .billboard-copy>.row-actions>.btn .ico{flex-shrink:0}
 .billboard .billboard-copy>.row-actions>.btn>span{white-space:nowrap}
+.live-channel-episode{font-weight:650}.live-channel-description{max-width:75ch;white-space:pre-line;color:var(--text)}
