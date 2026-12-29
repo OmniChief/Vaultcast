@@ -3538,3 +3538,30 @@ html.tv-remote-device .player-overlay.stalker-library-player.bar-idle .player-ba
 
 .stalker-season>summary:has(.stalker-season-add){display:flex;align-items:center;justify-content:space-between;gap:12px}
 .stalker-season-add{margin-left:auto;flex:none}
+.az-rail {
+  opacity: 1;
+}
+@media (min-width: 721px) and (pointer: fine) {
+  body.has-az-rail main.view { padding-left: 52px; }
+  .az-rail {
+    left: 4px !important;
+    width: 44px !important;
+    padding: 5px !important;
+    gap: 3px;
+    justify-content: flex-start;
+    background: var(--bg2) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 12px;
+    scrollbar-width: thin;
+  }
+  .az-rail .az-btn {
+    width: 100%;
+    min-height: 28px;
+    font-size: 15px;
+    line-height: 1;
+    border-radius: 6px;
+    color: var(--text);
+  }
+  .az-rail .az-all { font-size: 12px; margin-bottom: 2px; }
+  .az-rail .az-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+}
