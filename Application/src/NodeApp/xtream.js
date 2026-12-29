@@ -182,6 +182,49 @@ function item(row, kind) {
     kind, category: String(row.category_id ?? ''), season: Number(row.season) || 0, episode: Number(row.episode_num) || 0 };
 }
 
+function folderNameKey(value) {
+  const name = String(value ?? 'Other').normalize('NFKC').trim().replace(/\s+/g, ' ') || 'Other';
+  const normalized = name.toLowerCase();
+  return { id: 'folder:' + sha(normalized), name, normalized };
+}
+
+async function providerFolders(root, pool, feeds, kind, refresh, signal) {
+  if (!['live', 'vod', 'series'].includes(kind)) throw fail(422, 'Choose Live TV, Movies or Series folders.');
+  const providers = feeds.filter(feed => enabled(feed.enabled));
+  const results = await Promise.all(providers.map(async feed => {
+    try {
+      const rows = await api(root, feed, 'get_' + kind + '_categories', {}, refresh, signal);
+      return { feed, categories: objects(rows), error: '' };
+    } catch (error) { return { feed, categories: [], error: error.expose ? error.message : 'Provider folders are unavailable.' }; }
+  }));
+  const groups = new Map();
+  for (const result of results) for (const row of result.categories) {
+    const folder = folderNameKey(row.category_name ?? 'Other');
+    const group = groups.get(folder.id) ?? { id: folder.id, name: folder.name, sources: [] };
+    const category = String(row.category_id ?? '');
+    if (!group.sources.some(source => source.feed === result.feed.id && source.category === category))
+      group.sources.push({ feed: result.feed.id, name: result.feed.name, category });
+    groups.set(folder.id, group);
+  }
+  const saved = await doc(pool, 'xtream-folder-selection', {});
+  const selection = saved?.[kind] ?? {};
+  return { ok: true, kind, configured: selection.configured === true,
+    selected: Array.isArray(selection.selected) ? selection.selected : [],
+    folders: Array.from(groups.values()).sort((a, b) => a.name.localeCompare(b.name)),
+    unavailable: results.filter(result => result.error).map(result => ({ name: result.feed.name, error: result.error })) };
+}
+
+async function saveFolderSelection(pool, input) {
+  const kind = String(input.kind ?? '');
+  if (!['vod', 'series'].includes(kind)) throw fail(422, 'Choose Movies or Series folders.');
+  if (!Array.isArray(input.selected) || input.selected.length > 5000 || input.selected.some(id => typeof id !== 'string' || !/^folder:[a-f0-9]{64}$/.test(id)))
+    throw fail(422, 'The selected folder list is invalid.');
+  const saved = await doc(pool, 'xtream-folder-selection', {});
+  const next = { ...saved, [kind]: { configured: true, selected: Array.from(new Set(input.selected)) } };
+  await save(pool, 'xtream-folder-selection', next);
+  return { ok: true, kind, configured: true, selected: next[kind].selected };
+}
+
 function seriesEpisodes(groups) {
   const rows = [];
   const seen = new Set();
@@ -361,8 +404,8 @@ module.exports = function mountXtream(app, prefix, { root, handle, json, service
     if (parental.restricted) return response.status(403).json({ ok: false, error: 'Provider catalogues are unavailable for restricted profiles.' });
     const action = request.params.action;
     if (request.method === 'HEAD' && action !== 'xtream_stream') return response.sendStatus(405);
-    const adminAction = ['xtream_manage', 'xtream_import', 'xtream_import_status'].includes(action);
-    const docs = await documents(pool, adminAction || action === 'xtream_connections' ? ['xtream-connections', 'permission_roles'] : ['xtream-connections']);
+    const adminAction = ['xtream_manage', 'xtream_import', 'xtream_import_status', 'xtream_folder_selection'].includes(action);
+    const docs = await documents(pool, adminAction || action === 'xtream_connections' ? ['xtream-connections', 'xtream-folder-selection', 'permission_roles'] : ['xtream-connections', 'xtream-folder-selection']);
     const feeds = objects(docs['xtream-connections']?.connections);
     if (adminAction) {
       if (!publicUser(user, settings, docs, now()).capabilities.iptv_manage)
@@ -371,6 +414,7 @@ module.exports = function mountXtream(app, prefix, { root, handle, json, service
       try {
         const signal = AbortSignal.timeout(15000);
         if (action === 'xtream_manage') return response.json(await manage(root, pool, request.body ?? {}, signal));
+        if (action === 'xtream_folder_selection') return response.json(await withConfigurationLock(root, signal, () => saveFolderSelection(pool, request.body ?? {})));
         const body = action === 'xtream_import_status' ? null : request.body ?? {};
         const run = () => providerImport({ root, pool, body, viewer, parser: services().html,
           readPage: url => importPage(url, signal),
@@ -387,6 +431,11 @@ module.exports = function mountXtream(app, prefix, { root, handle, json, service
         .map(({ id, name, url, enabled }) => ({ id, name, url, enabled })) });
     }
     const input = request.method === 'POST' ? request.body ?? {} : request.query;
+    if (action === 'xtream_folders') {
+      active++;
+      try { return response.json(await providerFolders(root, pool, feeds, String(input.kind ?? ''), enabled(input.refresh), AbortSignal.timeout(30000))); }
+      finally { active--; }
+    }
     const ticketAction = ['xtream_heartbeat', 'xtream_stop', 'xtream_stream'].includes(action);
     const ticket = input.ticket;
     const state = ticketAction && typeof ticket === 'string' && /^[a-f0-9]{64}$/.test(ticket) ? await cached(root, 'xtream-play:' + ticket) : null;
@@ -424,7 +473,7 @@ module.exports = function mountXtream(app, prefix, { root, handle, json, service
       } finally { active--; response.removeListener('close', close); }
     };
   }, true);
-  app.get(prefix + '/live/:action(xtream_connections|xtream_categories|xtream_browse|xtream_stream|xtream_guide|xtream_import_status)', operation);
-  app.post(prefix + '/live/:action(xtream_manage|xtream_play|xtream_stop|xtream_heartbeat|xtream_import)', json, operation);
+  app.get(prefix + '/live/:action(xtream_connections|xtream_categories|xtream_browse|xtream_stream|xtream_guide|xtream_import_status|xtream_folders)', operation);
+  app.post(prefix + '/live/:action(xtream_manage|xtream_play|xtream_stop|xtream_heartbeat|xtream_import|xtream_folder_selection)', json, operation);
   return () => active > 0;
 };

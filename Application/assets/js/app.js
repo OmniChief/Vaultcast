@@ -5917,7 +5917,7 @@ try {
   function liveApi(action, params){
     var suffix = action + (params ? '?' + String(params).replace(/^&/, '') : '');
     var options = { credentials:'same-origin', cache:'no-store' };
-    var provider = ['xtream_connections','xtream_categories','xtream_browse','xtream_guide','xtream_import_status','stalker','stalker_catalogue_status',
+    var provider = ['xtream_connections','xtream_categories','xtream_browse','xtream_folders','xtream_guide','xtream_import_status','stalker','stalker_catalogue_status',
       'stalker_update_status','stalker_offline','stalker_local_sources','stalker_vod_catalogue','stalker_vod_detail','stalker_vod_versions','stalker_browse','stalker_countries',
       'stalker_live_matches','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel','stalker_live_fields','stalker_unified_lineup','stalker_unified_programmes',
       'stalker_epg_fields','stalker_vod_fields','stalker_vod_probe','stalker_art'].indexOf(action) >= 0;
@@ -6004,7 +6004,7 @@ try {
       native = body.channels.length > 0 && body.channels.every(function(item){ return isStalkerLineupUrl(item && item.url); });
     }
     var viewerAction = ['stalker_cancel','stalker_delete','stalker_download','stalker_retry','stalker_updates','stalker_catalogue_control','stalker_manage','stalker_play','stalker_check_media','stalker_subtitles'].indexOf(action) >= 0 ||
-      ['xtream_manage','xtream_play','xtream_heartbeat','xtream_stop','xtream_import'].indexOf(action) >= 0;
+      ['xtream_manage','xtream_play','xtream_heartbeat','xtream_stop','xtream_import','xtream_folder_selection'].indexOf(action) >= 0;
     var request = viewerAction ? fetch(viewingApi + '/live/' + action, options) : native ? fetch(nativeBase + '/live/' + action, options).then(function(r){
       if (r.status === 503 && r.headers.get('X-Vaultcast-App-Unavailable') === '1') return fetch(LIVE_API + action, options);
       return r;
@@ -7757,11 +7757,25 @@ try {
     host.replaceChildren(h('h3',{text:'Import from provider table'}),h('p',{className:'muted',text:'Save your private provider page, fetch its table, then check and add the connections you want. Table width 1270 matches the supplied layout; leave blank to search all tables. Refreshing discovery never changes saved connections.'}),h('label',{className:'stack'},['Provider page URL',page]),h('label',{className:'stack'},['Table width',width]),h('div',{className:'row-actions'},[save,discover,clear,h('button',{className:'btn',text:'Show saved connections',onClick:function(){var panel=host.parentNode;if(panel)paintXtreamSettings(panel);}})]),message,entries);
     busy=true;buttons();liveApi('xtream_import_status').then(function(data){if(!host.isConnected)return;configured=data.configured;width.value=data.width;page.placeholder=configured?'Saved privately — leave blank to keep':'Private provider page URL';message.textContent=configured?'Provider page saved. Fetch connections to review the latest table.':'No provider page configured.';}).catch(function(error){message.textContent=error.message;}).finally(function(){busy=false;buttons();});
   }
+  function paintXtreamFolderSettings(host){
+    var kind=h('select',{'aria-label':'Provider folder media type'},[['vod','Movies'],['series','Series']].map(function(row){return h('option',{value:row[0],text:row[1]});})),search=h('input',{type:'search',placeholder:'Find a folder…','aria-label':'Find a provider folder'}),info=h('p',{className:'muted',role:'status'}),list=h('div',{className:'xtream-folder-options'}),folders=[],selected=new Set(),configured=false,loading=false,requestId=0;
+    var refresh=h('button',{className:'btn',type:'button',text:'Refresh folders',onClick:function(){load(true);}}),all=h('button',{className:'btn',type:'button',text:'Select all',onClick:function(){selected=new Set(folders.map(function(folder){return folder.id;}));draw();}}),filtered=h('button',{className:'btn',type:'button',text:'Select filtered',onClick:function(){selected=new Set(folders.filter(matches).map(function(folder){return folder.id;}));draw();}}),none=h('button',{className:'btn',type:'button',text:'Select none',onClick:function(){selected.clear();draw();}}),save=h('button',{className:'btn primary',type:'button',text:'Save folder selection',disabled:true,onClick:function(){save.disabled=true;info.textContent='Saving folder selection…';stalkerPost('xtream_folder_selection',{kind:kind.value,selected:Array.from(selected)}).then(function(){configured=true;info.textContent=selected.size+' of '+folders.length+' folders selected. All matching provider sources will be included.';}).catch(function(error){info.className='bad';info.textContent=error.message;}).finally(function(){save.disabled=false;});}});
+    var card=h('section',{className:'settings-card stack'},[h('h3',{text:'Movies & series folders'}),h('p',{className:'muted',text:'Vaultcast checks every enabled Xtream connection. Folders with matching names appear once; selecting one includes that folder from every connection that has it. The saved selection controls the All providers view.'}),h('div',{className:'row-actions'},[kind,refresh]),search,h('div',{className:'row-actions'},[all,filtered,none,save]),info,list]);
+    host.replaceChildren(card);
+    function matches(folder){var term=search.value.trim().toLowerCase();return !term||folder.name.toLowerCase().indexOf(term)>=0||folder.sources.some(function(source){return source.name.toLowerCase().indexOf(term)>=0;});}
+    function updateInfo(){info.className='muted';info.textContent=(loading?'Loading provider folders…':selected.size+' of '+folders.length+' folders selected.')+(configured?' Saved selection applies to All providers.':' Select the folders you want, then save.');}
+    function draw(){list.replaceChildren();var visible=folders.filter(matches);visible.forEach(function(folder){var check=h('input',{type:'checkbox',checked:selected.has(folder.id),onChange:function(event){if(event.target.checked)selected.add(folder.id);else selected.delete(folder.id);updateInfo();}}),sourceNames=folder.sources.map(function(source){return source.name;}).filter(function(name,index,array){return array.indexOf(name)===index;});list.appendChild(h('label',{className:'xtream-folder-option'},[check,h('span',{},[h('strong',{text:folder.name+' · '+sourceNames.length+' source'+(sourceNames.length===1?'':'s')}),h('small',{className:'muted',text:sourceNames.join(' · ')})])]));});
+      if(!visible.length)list.appendChild(h('p',{className:'muted',text:folders.length?'No folders match this search.':'No folders were returned by the enabled connections.'}));
+      updateInfo();
+    }
+    function load(force){var mine=++requestId;loading=true;refresh.disabled=true;save.disabled=true;draw();liveApi('xtream_folders',new URLSearchParams({kind:kind.value,refresh:force?'1':''})).then(function(data){if(!host.isConnected||mine!==requestId)return;folders=data.folders||[];configured=data.configured===true;selected=configured?new Set((data.selected||[]).filter(function(id){return folders.some(function(folder){return folder.id===id;});})):new Set(folders.map(function(folder){return folder.id;}));loading=false;draw();save.disabled=false;if(data.unavailable&&data.unavailable.length){info.className='bad';info.textContent=info.textContent+' Some connections could not return folders: '+data.unavailable.map(function(row){return row.name;}).join(', ')+'.';}}).catch(function(error){if(mine!==requestId)return;loading=false;info.className='bad';info.textContent=error.message;list.replaceChildren();}).finally(function(){if(mine===requestId){loading=false;refresh.disabled=false;}});}
+    kind.onchange=function(){load(false);};search.oninput=draw;load(false);
+  }
   function paintXtreamSettings(host){
     host.replaceChildren(pendingContent());
     liveApi('xtream_connections').then(function(result){
       if(!host.isConnected)return;
-      var message=h('p',{role:'status'}),list=h('div',{className:'stack'}),editor=h('form',{className:'settings-card'});
+      var message=h('p',{role:'status'}),list=h('div',{className:'stack'}),editor=h('form',{className:'settings-card'}),folderSettings=h('div');
       function error(err){message.textContent=err.message;message.className='bad';}
       function edit(connection){
         connection=connection||{};var fields={},enabled=h('input',{type:'checkbox',checked:connection.enabled!==false});
@@ -7784,7 +7798,7 @@ try {
         ])]));
       });
       var importer=h('section',{className:'settings-card'});
-      host.replaceChildren(h('button',{className:'btn',text:'Open Xtream Codes',onClick:function(){goLiveTab('xtream');}}),importer,message,list,h('button',{className:'btn',text:'Add connection',onClick:function(){edit();}}),editor);edit();paintXtreamImport(importer);
+      host.replaceChildren(h('button',{className:'btn',text:'Open Xtream Codes',onClick:function(){goLiveTab('xtream');}}),folderSettings,importer,message,list,h('button',{className:'btn',text:'Add connection',onClick:function(){edit();}}),editor);edit();paintXtreamFolderSettings(folderSettings);paintXtreamImport(importer);
     }).catch(function(error){if(host.isConnected)host.replaceChildren(h('p',{className:'bad',text:error.message}));});
   }
   function stopXtreamSource(source){
@@ -7794,18 +7808,10 @@ try {
   }
   function paintXtreamPage(root){
     var xtreamClient=liveUid('xtream')+liveUid('client'),playQueue=Promise.resolve();
-    var feed=h('select',{'aria-label':'Provider'}),kind=h('select',{'aria-label':'Library'},[['live','Live TV'],['vod','Movies'],['series','Series']].map(function(x){return h('option',{value:x[0],text:x[1]});})),category=h('select',{'aria-label':'Folder or category'}),folderList=h('div',{className:'xtream-folder-options'}),folderSearch=h('input',{type:'search',placeholder:'Find a folder…','aria-label':'Find a folder'}),folderSummary=h('summary',{text:'Provider folders'}),folderSelected=new Set(),query=h('input',{type:'search',placeholder:'Search titles','aria-label':'Search titles'}),status=h('p',{role:'status'}),results=h('div',{className:'stack'}),player=h('div',{className:'detail-player'}),guide=h('div',{className:'stack'}),page=1,series='',seriesFeed='',seriesCategory='',serial=0,playSerial=0,categoryGroups={},categoryFailures=0;
-    var folderPicker=h('details',{className:'xtream-folder-picker'},[folderSummary,h('div',{className:'xtream-folder-panel'},[h('label',{className:'stack'},['Find a provider folder',folderSearch]),h('div',{className:'row-actions'},[h('button',{className:'btn',type:'button',text:'Select all',onClick:function(){folderSelected=new Set(Object.keys(categoryGroups));paintFolders();}}),h('button',{className:'btn',type:'button',text:'Select none',onClick:function(){folderSelected.clear();paintFolders();}})]),folderList,h('button',{className:'btn primary',type:'button',text:'Apply folders',onClick:function(){page=1;folderPicker.open=false;load();}})])]);
+    var feed=h('select',{'aria-label':'Provider'}),kind=h('select',{'aria-label':'Library'},[['live','Live TV'],['vod','Movies'],['series','Series']].map(function(x){return h('option',{value:x[0],text:x[1]});})),category=h('select',{'aria-label':'Folder or category'}),folderSelected=new Set(),query=h('input',{type:'search',placeholder:'Search titles','aria-label':'Search titles'}),status=h('p',{role:'status'}),results=h('div',{className:'stack'}),player=h('div',{className:'detail-player'}),guide=h('div',{className:'stack'}),page=1,series='',seriesFeed='',seriesCategory='',serial=0,playSerial=0,categoryGroups={},categoryFailures=0;
     var previous=h('button',{className:'btn',text:'Previous',onClick:function(){page--;load();}}),next=h('button',{className:'btn',text:'Next',onClick:function(){page++;load();}}),back=h('button',{className:'btn',text:'Back to series',hidden:true,onClick:function(){series='';seriesFeed='';seriesCategory='';back.hidden=true;page=1;load();}});
     function fail(error){if(root.isConnected){status.className='bad';status.textContent=error.message;}}
     function parameters(){return {feed:series?seriesFeed:feed.value,kind:kind.value,category:series?seriesCategory:category.value,series:series,q:query.value,page:page};}
-    function updateFolderSummary(){folderSummary.textContent='Provider folders · '+folderSelected.size+' of '+Object.keys(categoryGroups).length+' selected';}
-    function paintFolders(){
-      folderList.replaceChildren();var keys=Object.keys(categoryGroups).sort(function(a,b){return categoryGroups[a].name.localeCompare(categoryGroups[b].name);}),term=folderSearch.value.trim().toLowerCase();
-      keys.filter(function(key){return !term||categoryGroups[key].name.toLowerCase().indexOf(term)>=0;}).forEach(function(key){var group=categoryGroups[key],check=h('input',{type:'checkbox',checked:folderSelected.has(key),onChange:function(e){if(e.target.checked)folderSelected.add(key);else folderSelected.delete(key);updateFolderSummary();}});folderList.appendChild(h('label',{className:'xtream-folder-option'},[check,h('span',{text:group.name+' · '+group.sources.length+' source'+(group.sources.length===1?'':'s')})]));});
-      updateFolderSummary();
-      if(!folderList.childNodes.length)folderList.appendChild(h('p',{className:'muted',text:keys.length?'No folders match this search.':'No folders were returned by the enabled providers.'}));
-    }
     function playItem(item, selection){
       var play=++playSerial;
       var request=Object.assign({},selection,{feed:item.feed||selection.feed,category:item.category||selection.category,id:item.id,client:xtreamClient,sequence:play});
@@ -7850,8 +7856,9 @@ try {
       }).catch(function(error){if(mine===serial)fail(error);});
     }
     function loadAllProviders(mine,params){
-      var sourceRows=[];Array.from(folderSelected).forEach(function(key){var group=categoryGroups[key];if(group)sourceRows=sourceRows.concat(group.sources);});
-      if(!sourceRows.length){if(mine===serial)status.textContent=categoryGroups&&Object.keys(categoryGroups).length?'Select at least one provider folder.':'No provider folders were found.';return;}
+      var selectedGroup=category.value&&category.value!=='__selected__'?categoryGroups[category.value]:null,sourceRows=[];
+      (selectedGroup?[selectedGroup]:Array.from(folderSelected).map(function(key){return categoryGroups[key];}).filter(Boolean)).forEach(function(group){sourceRows=sourceRows.concat(group.sources);});
+      if(!sourceRows.length){if(mine===serial)status.textContent='No selected folders. Choose folders in Settings → Xtream Codes.'+(categoryFailures?' Folder discovery failed for '+categoryFailures+' source'+(categoryFailures===1?'':'s')+'.':'');return;}
       Promise.all(sourceRows.map(function(source){
         var request=Object.assign({},params,{feed:source.feed,category:source.category||'',page:page});
         return liveApi('xtream_browse',new URLSearchParams(request)).then(function(data){return {source:source,data:data};}).catch(function(error){return {source:source,error:error};});
@@ -7867,17 +7874,16 @@ try {
         }}));});
       }).catch(function(error){if(mine===serial)fail(error);});
     }
-    function reset(refresh){series='';seriesFeed='';seriesCategory='';page=1;back.hidden=true;query.value='';categoryGroups={};category.replaceChildren(h('option',{value:'__all__',text:'All folders'}));var selected=feed.value,type=kind.value,mine=++serial;playSerial++;closePlayer();player.replaceChildren();guide.replaceChildren();
+    function reset(refresh){series='';seriesFeed='';seriesCategory='';page=1;back.hidden=true;query.value='';categoryGroups={};var selected=feed.value,type=kind.value,mine=++serial;category.replaceChildren(h('option',{value:selected==='__all__'?'__selected__':'',text:selected==='__all__'?'All selected folders':'All categories'}));playSerial++;closePlayer();player.replaceChildren();guide.replaceChildren();
       if(!selected){status.textContent='No enabled connections. Ask an administrator to add your provider.';return;}
-      category.hidden=selected==='__all__';folderPicker.hidden=selected!=='__all__';folderSelected.clear();paintFolders();
+      category.hidden=false;folderSelected.clear();
       status.textContent='Loading categories…';results.replaceChildren();
       if(selected==='__all__'){
-        var providers=Array.prototype.map.call(feed.querySelectorAll('option[data-provider-id]'),function(option){return {id:option.value,name:option.textContent};});
-        Promise.all(providers.map(function(provider){return liveApi('xtream_categories',new URLSearchParams({feed:provider.id,kind:type,refresh:refresh?'1':''})).then(function(data){return {provider:provider,categories:data.categories||[]};}).catch(function(error){return {provider:provider,categories:[],error:error};});})).then(function(groups){
+        liveApi('xtream_folders',new URLSearchParams({kind:type,refresh:refresh?'1':''})).then(function(data){
           if(!root.isConnected||mine!==serial)return;
-          categoryFailures=groups.filter(function(group){return !!group.error;}).length;
-          groups.forEach(function(group){group.categories.forEach(function(entry){var name=String(entry.name||'Other').trim()||'Other',key=name.normalize('NFKC').toLowerCase().replace(/\s+/g,' '),value='folder:'+encodeURIComponent(key),folder=categoryGroups[value];if(!folder)folder=categoryGroups[value]={name:name,sources:[]};if(!folder.sources.some(function(source){return source.feed===group.provider.id&&source.category===String(entry.id);}))folder.sources.push({feed:group.provider.id,name:group.provider.name,category:String(entry.id)});});});
-          folderSelected=new Set(Object.keys(categoryGroups));paintFolders();
+          categoryFailures=(data.unavailable||[]).length;categoryGroups={};(data.folders||[]).forEach(function(folder){categoryGroups[folder.id]=folder;});
+          folderSelected=new Set(data.configured?(data.selected||[]).filter(function(id){return !!categoryGroups[id];}):Object.keys(categoryGroups));
+          Object.keys(categoryGroups).filter(function(id){return folderSelected.has(id);}).forEach(function(id){var folder=categoryGroups[id];category.appendChild(h('option',{value:id,text:folder.name+' · '+folder.sources.length+' source'+(folder.sources.length===1?'':'s')}));});
           load(refresh);
         }).catch(function(error){if(mine===serial)fail(error);});
         return;
@@ -7885,9 +7891,9 @@ try {
       categoryFailures=0;liveApi('xtream_categories',new URLSearchParams({feed:selected,kind:type,refresh:refresh?'1':''})).then(function(data){if(!root.isConnected||mine!==serial)return;(data.categories||[]).forEach(function(c){category.appendChild(h('option',{value:c.id,text:c.name}));});load(refresh);}).catch(function(error){if(mine===serial)fail(error);});
     }
     var search=h('form',{className:'row-actions'},[query,h('button',{className:'btn',type:'submit',text:'Search'})]);search.onsubmit=function(e){e.preventDefault();page=1;load();};
-    folderSearch.oninput=paintFolders;feed.onchange=function(){reset();};kind.onchange=function(){reset();};category.onchange=function(){series='';back.hidden=true;page=1;load();};
-    root.replaceChildren(h('h1',{text:'Xtream Codes'}),h('p',{className:'muted',text:'Browse all enabled providers together. Matching folder names are listed once; selecting a folder searches every provider that has it.'}),h('div',{className:'row-actions xtream-browse-controls'},[feed,kind,category,folderPicker,h('button',{className:'btn',text:'Refresh',onClick:function(){reset(true);}}),can('iptv_manage')?h('button',{className:'btn',text:'Settings',onClick:function(){openSettings('live-xtream');}}):null]),search,back,status,player,guide,results,h('div',{className:'row-actions'},[previous,next]));
-    liveApi('xtream_connections').then(function(data){if(!root.isConnected)return;feed.appendChild(h('option',{value:'__all__',text:'All providers'}));(data.connections||[]).filter(function(c){return c.enabled;}).forEach(function(c){feed.appendChild(h('option',{value:c.id,text:c.name,'data-provider-id':'1'}));});feed.value='__all__';reset();}).catch(fail);
+    feed.onchange=function(){reset();};kind.onchange=function(){reset();};category.onchange=function(){series='';back.hidden=true;page=1;load();};
+    root.replaceChildren(h('h1',{text:'Xtream Codes'}),h('p',{className:'muted',text:'The All providers view uses the Movies and Series folders selected in Settings. Each selected folder includes matching categories from every enabled connection.'}),h('div',{className:'row-actions xtream-browse-controls'},[feed,kind,category,h('button',{className:'btn',text:'Refresh',onClick:function(){reset(true);}}),can('iptv_manage')?h('button',{className:'btn',text:'Settings',onClick:function(){openSettings('live-xtream');}}):null]),search,back,status,player,guide,results,h('div',{className:'row-actions'},[previous,next]));
+    liveApi('xtream_connections').then(function(data){if(!root.isConnected)return;feed.appendChild(h('option',{value:'__all__',text:'All providers'}));(data.connections||[]).filter(function(c){return c.enabled;}).forEach(function(c){feed.appendChild(h('option',{value:c.id,text:c.name}));});feed.value='__all__';reset();}).catch(fail);
   }
   function stalkerDownloadSettings(host){
     var speed=h('input',{type:'number',min:'0',max:'1024',step:'any',value:'0',inputmode:'decimal'});
