@@ -8019,7 +8019,7 @@ try {
     cached={at:Date.now(),items:[],counts:{},loading:true};
     if(key)unifiedGuideCache.lists[key]=cached;else unifiedGuideCache.counts=cached;
     function page(offset){
-      return liveApi('stalker_unified_lineup','country='+encodeURIComponent(key.toUpperCase())+'&offset='+offset).then(function(result){
+      return liveApi('stalker_unified_lineup','country='+encodeURIComponent(key.toUpperCase())+'&offset='+offset+'&limit=10000').then(function(result){
         cached.counts=result.counts||{};
         cached.items=cached.items.concat(result.items||[]);
         if(result.hasMore&&(result.items||[]).length)return page(offset+result.items.length);
@@ -8097,9 +8097,15 @@ try {
     if(!channels.length)return host;
     var pairs=channels.filter(function(c){return c.provider!=='stalker';}).map(function(c){return {id:c.iptvId,tvgId:c.tvgId||''};});
     var stalkerPairs=[];
+    // Give every visible channel a chance to obtain a schedule before
+    // spending the request budget on alternate providers.
+    var alternates=[];
     channels.forEach(function(c){
-      (c._unifiedSources||[]).forEach(function(s){stalkerPairs.push({feed:s.feed,id:s.id,name:c.name,country:c.country,xmltvId:s.xmltvId||''});});
+      (c._unifiedSources||[]).forEach(function(s,i){
+        (i?alternates:stalkerPairs).push({feed:s.feed,id:s.id,name:c.name,country:c.country,xmltvId:s.xmltvId||''});
+      });
     });
+    stalkerPairs=stalkerPairs.concat(alternates);
     stalkerPairs=stalkerPairs.slice(0,60);
     function stalkerSchedules(){
       var requests=[];
@@ -8118,14 +8124,15 @@ try {
       if(!host.isConnected)return;
       var cached=live.guidePages[key];
       if(!cached||Date.now()-cached.at>90000){
-        cached={at:Date.now(),promise:Promise.all([
+        cached={at:Date.now(),parts:[
           pairs.length?liveApi('iptv_programmes','channels='+encodeURIComponent(JSON.stringify(pairs))).catch(function(){return {programmes:{}};}):Promise.resolve({programmes:{}}),
           stalkerSchedules()
-        ])};
+        ]};
         live.guidePages[key]=cached;
         var keys=Object.keys(live.guidePages);if(keys.length>12)delete live.guidePages[keys[0]];
       }
-      cached.promise.then(function(results){
+      var results=[{programmes:{}},{programmes:{}}];
+      function updateGuide(){
         if(!host.isConnected)return;
         channels.forEach(function(c){
           var iptvEvents=c.provider==='stalker'?[]:((results[0].programmes||{})[c.iptvId]||[]);
@@ -8139,7 +8146,11 @@ try {
           }else c.programs=iptvEvents;
         });
         host.replaceChildren(groupedGuide());
-      }).catch(function(){delete live.guidePages[key];});
+      }
+      cached.parts.forEach(function(part,i){
+        part.then(function(result){results[i]=result;updateGuide();})
+          .catch(function(){delete live.guidePages[key];});
+      });
     }
     if('IntersectionObserver' in window){
       observer=new IntersectionObserver(function(entries){if(!host.isConnected){observer.disconnect();return;}if(entries.some(function(e){return e.isIntersecting;}))loadPage();},{rootMargin:'300px'});

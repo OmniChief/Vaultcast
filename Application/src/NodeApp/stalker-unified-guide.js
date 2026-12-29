@@ -40,25 +40,33 @@ async function indexFor(root, feed) {
   return entry.promise;
 }
 
+let combinedIndex = null;
 async function lineup(root, feeds, expired, opts) {
-  const counts = Object.create(null), items = [];
   const wanted = String(opts.country || '').toUpperCase();
   if (wanted && !/^(?:[A-Z]{2}|INT|ZZ|__ALL__)$/.test(wanted))
     throw Object.assign(new Error('Invalid country.'), { status: 422 });
   const offset = Math.max(0, Math.min(1000000, parseInt(opts.offset, 10) || 0));
-  let total = 0;
   const paths = new Set(feeds.map(f => snapshotPath(root, liveKey(f, 'imported-live'))));
   for (const path of indexes.keys()) if (!paths.has(path)) indexes.delete(path);
-  for (const feed of feeds) {
-    if (expired(feed.id)) continue;
-    for (const item of await indexFor(root, feed) || []) {
-      counts[item.country] = (counts[item.country] || 0) + 1;
-      if (!wanted || (wanted !== '__ALL__' && item.country !== wanted)) continue;
-      if (total >= offset && items.length < 500) items.push(item);
-      total++;
+  const lists = await Promise.all(feeds.filter(feed => !expired(feed.id)).map(feed => indexFor(root, feed)));
+  if (!combinedIndex || lists.length !== combinedIndex.lists.length ||
+      lists.some((list, i) => list !== combinedIndex.lists[i])) {
+    const countries = Object.create(null), all = [];
+    for (const list of lists) {
+      for (const item of list || []) {
+        (countries[item.country] || (countries[item.country] = [])).push(item);
+        all.push(item);
+      }
     }
+    const counts = Object.create(null);
+    for (const code of Object.keys(countries)) counts[code] = countries[code].length;
+    combinedIndex = { lists, countries, all, counts };
   }
-  return { ok: true, counts, items, total, hasMore: offset + items.length < total };
+  const { countries, all, counts } = combinedIndex;
+  const list = !wanted ? [] : wanted === '__ALL__' ? all : countries[wanted] || [];
+  const limit = Math.max(1, Math.min(10000, parseInt(opts.limit, 10) || 500));
+  const items = list.slice(offset, offset + limit);
+  return { ok: true, counts, items, total: list.length, hasMore: offset + items.length < list.length };
 }
 
 // Index the saved schedule once per snapshot, so paging the guide does not
