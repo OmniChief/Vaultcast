@@ -3543,6 +3543,8 @@ html.tv-remote-device .player-overlay.stalker-library-player.bar-idle .player-ba
   body.az-rail-mounted main.view { padding-left: 58px; }
   body.az-rail-mounted .az-rail {
     left: 6px !important;
+    top: var(--az-rail-top, calc(var(--nav-h, 64px) + 12px)) !important;
+    z-index: 45;
     width: 46px !important;
     padding: 6px !important;
     gap: 2px;

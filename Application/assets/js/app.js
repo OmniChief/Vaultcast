@@ -9331,7 +9331,16 @@ try {
   }
 
   var azScrollTimer = null;
+  var azHeaderObserver = null;
+  function positionAzRail(){
+    var rail = document.getElementById('az-rail');
+    var header = document.querySelector('.topnav');
+    if (!rail || !header) return;
+    var bottom = header.getBoundingClientRect().bottom;
+    rail.style.setProperty('--az-rail-top', Math.max(12, Math.ceil(bottom) + 12) + 'px');
+  }
   function azOnScroll(){
+    positionAzRail();
     document.body.classList.add('az-scrolling');
     clearTimeout(azScrollTimer);
     azScrollTimer = setTimeout(function(){ document.body.classList.remove('az-scrolling'); }, 1200);
@@ -9342,6 +9351,8 @@ try {
     var tg = document.getElementById('az-toggle');
     if (tg && tg.parentNode) tg.parentNode.removeChild(tg);
     window.removeEventListener('scroll', azOnScroll);
+    window.removeEventListener('resize', positionAzRail);
+    if (azHeaderObserver) { azHeaderObserver.disconnect(); azHeaderObserver = null; }
     document.body.classList.remove('az-scrolling', 'az-open', 'az-rail-mounted');
     var sv = document.getElementById('section-view');
     if (sv) sv.classList.remove('has-az-rail');
@@ -9360,7 +9371,14 @@ try {
        Desktop layouts reserve a separate column for the rail. */
     if (!rail.id) rail.id = 'az-rail';
     document.body.appendChild(rail);
+    positionAzRail();
+    var header = document.querySelector('.topnav');
+    if (header && window.ResizeObserver) {
+      azHeaderObserver = new ResizeObserver(positionAzRail);
+      azHeaderObserver.observe(header);
+    }
     window.addEventListener('scroll', azOnScroll, { passive: true });
+    window.addEventListener('resize', positionAzRail);
     /* Narrow screens: rail is hidden behind a compact toggle and opens as a popover. */
     var active = (opts && opts.active != null ? opts.active : (state.sectionLetter || '')).toUpperCase();
     var toggle = h('button', { id:'az-toggle', type:'button', className:'az-toggle', 'aria-controls':'az-rail', 'aria-expanded':'false',
