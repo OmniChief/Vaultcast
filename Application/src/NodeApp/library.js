@@ -266,18 +266,21 @@ async function indexedItems(pool, section, query, page, per, letter) {
     where += " AND (i.title LIKE ? ESCAPE '!' OR i.show_title LIKE ? ESCAPE '!' OR i.system_name LIKE ? ESCAPE '!' OR JSON_UNQUOTE(JSON_EXTRACT(i.payload,'$.rel')) LIKE ? ESCAPE '!')";
     params.push(needle, needle, needle, needle);
   }
-  const [systemRows] = await pool.execute("SELECT system_name,COUNT(*) AS n FROM vaultcast_items WHERE section_id=? AND system_name<>'' GROUP BY system_name ORDER BY system_name", [section]);
-  const [letterRows] = await pool.execute('SELECT i.initial,COUNT(*) AS n FROM vaultcast_items i WHERE ' + where + ' GROUP BY i.initial', params);
+  const selected = /^[A-Z#]$/.test(letter);
+  const pageWhere = where + (selected ? ' AND i.initial=?' : '');
+  const pageParams = selected ? [...params, letter] : params;
+  const offset = (page - 1) * per;
+  // Independent indexed reads can share the same round trip window.
+  const [[systemRows], [letterRows], [rows]] = await Promise.all([
+    pool.execute("SELECT system_name,COUNT(*) AS n FROM vaultcast_items WHERE section_id=? AND system_name<>'' GROUP BY system_name ORDER BY system_name", [section]),
+    pool.execute('SELECT i.initial,COUNT(*) AS n FROM vaultcast_items i WHERE ' + where + ' GROUP BY i.initial', params),
+    pool.execute('SELECT i.payload,f.sig,f.duration,f.needs_convert FROM (SELECT i.id,i.title FROM vaultcast_items i WHERE ' +
+      pageWhere + ' ORDER BY i.title,i.id LIMIT ' + per + ' OFFSET ' + offset +
+      ') p JOIN vaultcast_items i ON i.id=p.id LEFT JOIN vaultcast_media_facts f ON f.item_id=i.id ORDER BY p.title,p.id', pageParams),
+  ]);
   const letters = alphabet();
   for (const row of letterRows) letters[row.initial] = Number(row.n);
-  const selected = /^[A-Z#]$/.test(letter);
   const total = selected ? letters[letter] || 0 : Object.values(letters).reduce((sum, n) => sum + n, 0);
-  if (selected) { where += ' AND i.initial=?'; params.push(letter); }
-  const offset = (page - 1) * per;
-  const [rows] = offset >= total ? [[]] : await pool.execute(
-    'SELECT i.payload,f.sig,f.duration,f.needs_convert FROM (SELECT i.id,i.title FROM vaultcast_items i WHERE ' +
-    where + ' ORDER BY i.title,i.id LIMIT ' + per + ' OFFSET ' + offset +
-    ') p JOIN vaultcast_items i ON i.id=p.id LEFT JOIN vaultcast_media_facts f ON f.item_id=i.id ORDER BY p.title,p.id', params);
   return { rows, total, letters, system: system || null,
     systems: systemRows.length ? Object.fromEntries(systemRows.map(row => [row.system_name, Number(row.n)])) : [] };
 }

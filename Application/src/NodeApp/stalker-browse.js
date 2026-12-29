@@ -33,7 +33,7 @@ async function recoverCam(pool, data, feeds) {
   const ids = data.items.map(item => item.catalogueId).filter(id => /^[a-f0-9]{32}$/.test(id));
   if (!ids.length) return data;
   const rows = await q(pool,
-    'SELECT o.catalogue_id,o.feed_id,o.config,o.payload,s.payload AS raw,s.category FROM vaultcast_stalker_offers o ' +
+    'SELECT o.catalogue_id,o.feed_id,o.config,o.payload,s.payload AS raw,s.category FROM vaultcast_stalker_offers o FORCE INDEX (offer_title) ' +
     'LEFT JOIN vaultcast_stalker_staging s ON s.feed_id=o.feed_id AND s.kind=o.kind ' +
     'AND s.generation=o.generation AND s.item_id=o.item_id WHERE o.available=1 AND o.catalogue_id IN (' +
     ids.map(() => '?').join(',') + ')', ids);
@@ -363,32 +363,55 @@ function rankedPage(opts) {
 function commonPage(opts) {
   return rankedPage(opts) && [0, 48, 96].includes(Number(opts.offset || 0));
 }
+// Prepared pages are shared by all viewers. Keep a short process cache too,
+// including in-flight requests, so simultaneous opens share the same work.
+const catalogueCache = new Map();
 async function indexed(pool, root, feeds, opts, libraryAllowed, decode) {
+  if (!commonPage(opts)) return indexedPage(pool, root, feeds, opts, libraryAllowed, decode);
+  const key = JSON.stringify([feedSignature(feeds), !!libraryAllowed, opts.kind, opts.sort, Number(opts.offset || 0)]);
+  const cachedPage = catalogueCache.get(key);
+  if (cachedPage && cachedPage.expires > Date.now()) return cachedPage.request;
+  const entry = { expires: Date.now() + 60000 };
+  entry.request = indexedPage(pool, root, feeds, opts, libraryAllowed, decode).then(data => {
+    if (!data.ok && catalogueCache.get(key) === entry) catalogueCache.delete(key);
+    return data;
+  }, error => {
+    if (catalogueCache.get(key) === entry) catalogueCache.delete(key);
+    throw error;
+  });
+  catalogueCache.delete(key);
+  catalogueCache.set(key, entry);
+  while (catalogueCache.size > 24) catalogueCache.delete(catalogueCache.keys().next().value);
+  return entry.request;
+}
+async function indexedPage(pool, root, feeds, opts, libraryAllowed, decode) {
   const kind = opts.kind === 'series' ? 'series' : 'vod';
   if (commonPage(opts)) {
     const page = await doc(pool, preparedKey(kind, opts.sort, Number(opts.offset || 0)));
     if (page.signature === feedSignature(feeds) && page.created > Date.now() - 1800000 && page.data?.ok) {
-      const data = page.data;
-      if (!libraryAllowed) {
-        for (const item of data.items) item.local = false;
+      let data = cataloguePage(page.data);
+      if (!page.enriched) {
+        data = await recoverCam(pool, data, feeds);
+        await save(pool, preparedKey(kind, opts.sort, Number(opts.offset || 0)), { ...page, enriched: true, data }).catch(() => {});
       }
-      return recoverCam(pool, cataloguePage(data), feeds);
+      if (!libraryAllowed) data = { ...data, items: data.items.map(item => ({ ...item, local: false })) };
+      return data;
     }
   }
-  const data = await queryIndexed(pool, root, feeds, opts, libraryAllowed, decode);
+  const data = await recoverCam(pool, await queryIndexed(pool, root, feeds, opts, libraryAllowed, decode), feeds);
   if (commonPage(opts) && libraryAllowed && data.ok) {
     await save(pool, preparedKey(kind, opts.sort, Number(opts.offset || 0)), {
-      signature: feedSignature(feeds), created: Date.now(), data,
+      signature: feedSignature(feeds), created: Date.now(), enriched: true, data,
     }).catch(() => {});
   }
-  return recoverCam(pool, data, feeds);
+  return data;
 }
 async function prepareCatalogue(pool, root, feeds, kind, decode) {
   const signature = feedSignature(feeds);
   for (const sort of ['trending', 'popular']) {
     for (const offset of [0]) {
-      const data = await queryIndexed(pool, root, feeds, { kind, sort, offset }, true, decode);
-      if (data.ok) await save(pool, preparedKey(kind, sort, offset), { signature, created: Date.now(), data });
+      const data = await recoverCam(pool, await queryIndexed(pool, root, feeds, { kind, sort, offset }, true, decode), feeds);
+      if (data.ok) await save(pool, preparedKey(kind, sort, offset), { signature, created: Date.now(), enriched: true, data });
     }
   }
 }

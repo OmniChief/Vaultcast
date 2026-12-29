@@ -10234,9 +10234,6 @@ try {
     if (!asShows && state.sectionSystem) path += '&system=' + encodeURIComponent(state.sectionSystem);
     path = appendSectionFilterParams(path);
     if (append) state.sectionLoadingMore = true;
-    var showcaseRequest = !append && !letter && sectionShowcaseKind(id)
-      ? api('/sections/' + encodeURIComponent(id) + '/' + (sectionShowcaseKind(id) === 'recent' ? 'recent' : 'random') + '?n=' + shelfCapacity(false)).catch(function(){ return null; })
-      : null;
     var seq = ++_sectionLoadSeq;
     function stillHere(){ return seq === _sectionLoadSeq && state.section === id && (state.view === 'section' || state.view === 'play'); }
 
@@ -10272,7 +10269,9 @@ try {
         if (!showcaseKind) root.appendChild(sectionHeroEl(id,heroLabel));
         if (j.letters) state._sectionLetters = j.letters;
         mountAzRail(root, id, j.letters || state._sectionLetters || null);
-        if (showcaseKind) mountSectionShowcase(root, id, { footText: heroLabel, asShows: asShows, total: total, request: showcaseRequest });
+        // Fetch the optional billboard after the catalogue page is ready.
+        // It must not compete with the initial list query on slower NAS disks.
+        if (showcaseKind) mountSectionShowcase(root, id, { footText: heroLabel, asShows: asShows, total: total });
         if(streamKind){
           var sourceHost=document.createElement('div');
           librarySourceBar(sourceHost,id,streamKind);
