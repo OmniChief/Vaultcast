@@ -823,6 +823,9 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
   background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.06); color: var(--text);
   transition: background .2s, border-color .2s; box-sizing: border-box;
 }
+.g-prog-library::before,.g-prog-streaming::before { content:""; position:absolute; top:0; left:0; right:0; height:3px; background:#3b82f6; }
+.g-prog-streaming::before { background:#22c55e; }
+.g-prog-library.g-prog-streaming::before { background:#a855f7; }
 .g-prog:hover { background: rgba(255,255,255,.11); border-color: var(--border-strong); }
 .g-prog.on { background: linear-gradient(135deg, color-mix(in srgb,var(--accent) 30%,transparent), color-mix(in srgb,var(--accent-2) 18%,transparent)); border-color: color-mix(in srgb,var(--accent) 50%,transparent); }
 .g-prog.past { opacity: .45; }
@@ -847,6 +850,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .live-player.idle { cursor: none; }
 .lp-top { display: flex; align-items: center; gap: 16px; }
 .lp-chan { display: flex; align-items: center; gap: 12px; }
+.lp-channel-entry { padding:8px 12px; border:1px solid var(--border-strong); border-radius:9px; background:rgba(0,0,0,.7); color:#fff; font-weight:750; font-variant-numeric:tabular-nums; }
 .lp-num { font-size: clamp(1.6rem, 3vw, 2.4rem); font-weight: 820; letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
 .lp-name { font-size: 1.1rem; font-weight: 650; }
 .lp-spacer { flex: 1; }
@@ -3440,6 +3444,12 @@ html[data-motion="reduced"] .vca-overall span,html[data-motion="reduced"] .vca-b
 .iptv-guide-browser { display:grid; grid-template-columns:minmax(160px, 220px) minmax(0, 1fr); gap:20px; padding:0 var(--gutter); align-items:start; }
 .iptv-category-menu { display:flex; flex-direction:column; gap:4px; max-height:70vh; overflow:auto; padding:12px; border:1px solid var(--border); border-radius:16px; background:var(--panel, rgba(255,255,255,.03)); }
 .iptv-category-menu h3 { margin:4px 8px 8px; font-size:1rem; }
+.iptv-category-divider { height:1px; margin:8px 4px; background:var(--border); }
+.iptv-availability-legend { display:flex; align-items:center; flex-wrap:wrap; gap:12px; padding:0 0 8px; color:var(--muted); font-size:.75rem; }
+.iptv-availability-key { display:inline-flex; align-items:center; gap:6px; }
+.iptv-availability-key::before { content:""; width:18px; height:3px; border-radius:3px; background:#3b82f6; }
+.iptv-availability-key.streaming::before { background:#22c55e; }
+.iptv-availability-key.both::before { background:#a855f7; }
 .iptv-category-button { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 12px; border:1px solid transparent; border-radius:9px; background:transparent; color:var(--text); text-align:left; cursor:pointer; font:inherit; }
 .iptv-category-button small { color:var(--muted); font-size:.75rem; }
 .iptv-category-button:hover,.iptv-category-button.active { background:rgba(124,108,255,.16); border-color:var(--accent); }
@@ -3459,7 +3469,20 @@ html[data-motion="reduced"] .vca-overall span,html[data-motion="reduced"] .vca-b
 
 
 .iptv-country-picker { display:flex; align-items:center; gap:12px; padding:8px var(--gutter) 16px; color:var(--text); font-weight:600; }
-.iptv-country-picker select { min-width:min(250px, 65vw); max-width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:10px; color:var(--text); background:var(--panel, #202337); font:inherit; }
+.iptv-country-step,.iptv-country-current { min-height:44px; border:1px solid var(--border); border-radius:12px; color:var(--text); background:var(--panel, rgba(255,255,255,.04)); font:inherit; }
+.iptv-country-step { width:44px; font-size:1.5rem; line-height:1; cursor:pointer; }
+.iptv-country-step:hover,.iptv-country-current:hover { border-color:var(--accent); background:rgba(124,108,255,.12); }
+.iptv-country-current { display:inline-flex; align-items:center; gap:10px; padding:7px 14px; cursor:pointer; }
+.iptv-country-current:focus-visible,.iptv-country-step:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.iptv-country-flag { font-size:1.65rem; line-height:1; }
+.iptv-country-name { font-weight:700; }
+.iptv-country-count { font-size:.82rem; }
+@media(max-width:560px) {
+  .iptv-country-picker { gap:8px; padding-top:4px; }
+  .iptv-country-current { min-width:0; flex:1; justify-content:center; gap:7px; padding:7px 9px; }
+  .iptv-country-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .iptv-country-count { white-space:nowrap; }
+}
 
 /* A selected TV slider is in adjustment mode until selected again or Back. */
 html.tv-remote-device .tv-range-editing { outline: 4px solid #65e7ff; outline-offset: 5px; }
