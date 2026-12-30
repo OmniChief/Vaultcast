@@ -393,7 +393,7 @@ async function stream(root, base, ticket, state, request, response, controller) 
   }
 }
 
-module.exports = function mountXtream(app, prefix, { root, handle, json, services }) {
+module.exports = function mountXtream(app, prefix, { root, handle, json, services, stalker }) {
   let active = 0;
   const operation = handle(async (request, response, pool, _bcrypt, settings, current) => {
     if (enabled(settings.features_explicit?.live) && !enabled(settings.features?.live)) return response.status(404).json({ ok: false, error: 'Live channels are disabled in Settings → Integrations.' });
@@ -404,7 +404,8 @@ module.exports = function mountXtream(app, prefix, { root, handle, json, service
     if (parental.restricted) return response.status(403).json({ ok: false, error: 'Provider catalogues are unavailable for restricted profiles.' });
     const action = request.params.action;
     if (request.method === 'HEAD' && action !== 'xtream_stream') return response.sendStatus(405);
-    const adminAction = ['xtream_manage', 'xtream_import', 'xtream_import_status', 'xtream_folder_selection'].includes(action);
+    const adminAction = ['xtream_manage', 'xtream_import', 'xtream_import_status', 'xtream_folder_selection',
+      'xtream_catalogue_status', 'xtream_catalogue_refresh'].includes(action);
     const docs = await documents(pool, adminAction || action === 'xtream_connections' ? ['xtream-connections', 'xtream-folder-selection', 'permission_roles'] : ['xtream-connections', 'xtream-folder-selection']);
     const feeds = objects(docs['xtream-connections']?.connections);
     if (adminAction) {
@@ -413,14 +414,39 @@ module.exports = function mountXtream(app, prefix, { root, handle, json, service
       active++;
       try {
         const signal = AbortSignal.timeout(15000);
-        if (action === 'xtream_manage') return response.json(await manage(root, pool, request.body ?? {}, signal));
-        if (action === 'xtream_folder_selection') return response.json(await withConfigurationLock(root, signal, () => saveFolderSelection(pool, request.body ?? {})));
+        if (action === 'xtream_manage') {
+          const saved = await manage(root, pool, request.body ?? {}, signal);
+          stalker?.wake();
+          return response.json(saved);
+        }
+        if (action === 'xtream_folder_selection') {
+          const saved = await withConfigurationLock(root, signal, () => saveFolderSelection(pool, request.body ?? {}));
+          stalker?.wake();
+          return response.json(saved);
+        }
+        if (action === 'xtream_catalogue_status') {
+          const state = await doc(pool, 'xtream-library-import-v1', { jobs: {} });
+          const jobs = Object.values(state.jobs ?? {}).map(job => ({
+            feed: job.feedId, kind: job.kind, status: job.status, phase: job.phase,
+            processed: Number(job.processed) || 0, total: Array.isArray(job.categories) ? job.categories.length : 0,
+            completedAt: Number(job.completedAt) || 0, error: String(job.error || ''),
+          }));
+          return response.json({ ok: true, jobs });
+        }
+        if (action === 'xtream_catalogue_refresh') {
+          const state = await doc(pool, 'xtream-library-import-v1', { jobs: {} });
+          await save(pool, 'xtream-library-import-v1', { ...state, forceAt: now() });
+          stalker?.wake();
+          return response.json({ ok: true });
+        }
         const body = action === 'xtream_import_status' ? null : request.body ?? {};
         const run = () => providerImport({ root, pool, body, viewer, parser: services().html,
           readPage: url => importPage(url, signal),
           checkAccount: entry => checkAccount(root, entry, signal, true),
         });
-        return response.json(await (['configure', 'add'].includes(body?.operation) ? withConfigurationLock(root, signal, run) : run()));
+        const result = await (['configure', 'add'].includes(body?.operation) ? withConfigurationLock(root, signal, run) : run());
+        stalker?.wake();
+        return response.json(result);
       } catch (error) {
         return response.status(error.expose ? error.status : 502).json({ ok: false, error: error.expose ? error.message : 'Could not update the provider connection.' });
       } finally { active--; }
@@ -473,7 +499,8 @@ module.exports = function mountXtream(app, prefix, { root, handle, json, service
       } finally { active--; response.removeListener('close', close); }
     };
   }, true);
-  app.get(prefix + '/live/:action(xtream_connections|xtream_categories|xtream_browse|xtream_stream|xtream_guide|xtream_import_status|xtream_folders)', operation);
-  app.post(prefix + '/live/:action(xtream_manage|xtream_play|xtream_stop|xtream_heartbeat|xtream_import|xtream_folder_selection)', json, operation);
+  app.get(prefix + '/live/:action(xtream_connections|xtream_categories|xtream_browse|xtream_stream|xtream_guide|xtream_import_status|xtream_folders|xtream_catalogue_status)', operation);
+  app.post(prefix + '/live/:action(xtream_manage|xtream_play|xtream_stop|xtream_heartbeat|xtream_import|xtream_folder_selection|xtream_catalogue_refresh)', json, operation);
   return () => active > 0;
 };
+module.exports.catalogueApi = { api, seriesEpisodes, objects };

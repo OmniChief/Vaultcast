@@ -351,8 +351,12 @@ async function queryIndexed(pool, root, feeds, opts, libraryAllowed, decode) {
   for (const item of items) item.local = local.has(item.catalogueId);
   const importing = await q(pool,
     "SELECT 1 FROM vaultcast_stalker_jobs WHERE kind=? AND status IN ('queued','running','partial') LIMIT 1", [kind]);
+  const xtreamState = await doc(pool, 'xtream-library-import-v1', { jobs: {} });
+  const xtreamImporting = Object.values(xtreamState.jobs ?? {}).some(job =>
+    job?.kind === kind && job.status === 'running');
   const filters = await cached(root, 'stalker_library_filters_v3_' + kind);
-  return cataloguePage({ ok: true, items, hasMore, trending: opts.sort === 'trending', popular: opts.sort === 'popular', indexing: importing.length > 0, facets: filters?.facets ?? [], years: filters?.years ?? [] });
+  return cataloguePage({ ok: true, items, hasMore, trending: opts.sort === 'trending', popular: opts.sort === 'popular',
+    indexing: importing.length > 0 || xtreamImporting, facets: filters?.facets ?? [], years: filters?.years ?? [] });
 }
 
 // Shared pages are prepared in the worker. Hide library matches from viewers

@@ -26,6 +26,7 @@ const playbackActions = ['stalker_play','stalker_stream','stalker_check_media'];
 const browseActions = ['stalker_local_sources','stalker_vod_versions','stalker_live_matches','stalker_vod_catalogue','stalker_vod_detail','stalker_browse','stalker_countries','stalker_live_categories','stalker_live_channels','stalker_live_guide','stalker_channel','stalker_unified_lineup','stalker_unified_programmes'];
 const kinds = ['live', 'vod', 'series'];
 const { savedFeeds } = require('./stalker-feeds');
+const xtreamCatalogueApi = require('./xtream').catalogueApi;
 const complete = status => ['complete', 'skipped'].includes(status);
 
 async function viewerCatalogue(
@@ -91,6 +92,26 @@ async function viewerCatalogue(
     return network(response, async () => response.json(await liveMatches(pool, root, active, expired, opts.name, opts.country)));
   if (action !== 'stalker_countries' && !feed) return fail(422, 'Select an enabled Stalker connection.');
   const kind = opts.kind ?? (action === 'stalker_browse' ? 'live' : 'vod');
+  if (action === 'stalker_browse' && feed?.provider === 'xtream' && kind === 'series') {
+    const parent = String(opts.parent ?? '').replace(/^series:/, '');
+    if (!/^\d+$/.test(parent)) return fail(422, 'Select a valid series.');
+    return network(response, async signal => {
+      const connection = { ...feed, id: feed.id.slice('xtream:'.length) };
+      const data = await xtreamCatalogueApi.api(root, connection, 'get_series_info', { series_id: parent }, false, signal);
+      const rows = xtreamCatalogueApi.seriesEpisodes(data.episodes);
+      const page = bound(opts.page, 1, 10000), start = (page - 1) * 60;
+      const showName = String(data.info?.name ?? data.info?.title ?? data.series?.name ?? 'Series');
+      const items = rows.slice(start, start + 60).map(row => ({
+        id: 'vod:' + String(row.stream_id),
+        name: String(row.title ?? row.name ?? ('Episode ' + (Number(row.episode_num) || ''))),
+        kind: 'vod', playable: true, provider: 'xtream', feed: feed.id, connection: feed.name,
+        categoryId: String(row.category_id ?? ''), category: String(row.category_id ?? ''),
+        seriesId: parent, showName, season: Number(row.season) || 0,
+        episode: Number(row.episode_num) || 0,
+      }));
+      return response.json({ ok: true, items, hasMore: start + items.length < rows.length, page });
+    });
+  }
   if (action === 'stalker_channel')
     return response.json(await channelDetail(pool, root, feed, opts, expired(feed.id)));
   if (action === 'stalker_vod_detail') {
@@ -483,8 +504,20 @@ module.exports = function mountStalkerStatus(app, prefix, { root, handle, unavai
         })) });
       }
 
-      if (browsing) return viewerCatalogue(request, response, pool, root, feeds, expired, rawExport,
-        areaAllowed(user,'library',parental), services().decode, network);
+      if (browsing) {
+        const kind = request.query.kind ?? (action === 'stalker_browse' ? 'live' : 'vod');
+        const sharedAction = ['stalker_vod_catalogue','stalker_vod_versions','stalker_vod_detail'].includes(action) ||
+          action === 'stalker_browse' && kind === 'series';
+        if (sharedAction) {
+          const { 'xtream-connections': xtream = {} } = await documents(pool, ['xtream-connections']);
+          const xtreamFeeds = Object.values(xtream.connections ?? {}).filter(feed => feed && enabled(feed.enabled))
+            .map(feed => ({ ...feed, id: 'xtream:' + feed.id, provider: 'xtream' }));
+          return viewerCatalogue(request, response, pool, root, [...feeds, ...xtreamFeeds], expired, rawExport,
+            areaAllowed(user,'library',parental), services().decode, network);
+        }
+        return viewerCatalogue(request, response, pool, root, feeds, expired, rawExport,
+          areaAllowed(user,'library',parental), services().decode, network);
+      }
 
       const worker = await workerRunning('catalogue', 'stalker-library.heartbeat');
       // A status request can wake the native scheduler after a service restart.

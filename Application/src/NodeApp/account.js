@@ -215,7 +215,7 @@ module.exports = function mountAccount(app, express, root) {
   mountEpisodeSegments(app, route, { root, db, handle, json, unavailable });
   const preparingSegments = mountSegmentWarmup(app, route, { root, db, handle, json, updating });
   const stalkerRequests = mountStalkerStatus(app, route, { root, handle, unavailable, json: express.json({ limit: '256kb' }), downloads, stalker, services: db.services, run: db.run });
-  const xtreamActive = mountXtream(app, route, { root, handle, json, services: db.services });
+  const xtreamActive = mountXtream(app, route, { root, handle, json, services: db.services, stalker });
   mountProgress(app, route, { handle, json, unavailable, root });
   mountAchievements(app, route, { root, handle, json });
   const converting = mountPlayback(app, route, { root, db, handle, json, unavailable });

@@ -305,7 +305,13 @@ module.exports = function libraryWriter(decode) {
     m.name = displayTitle(m.name);
     m.category = category;
     m.kind = kind;
-    m.playable = kind === 'vod' && enabled(row.cmd) && !enabled(row.is_series) && !enabled(row.series);
+    // Xtream VOD entries arrive as API records, so they have no Stalker `cmd`.
+    // Keep both provider types in the same indexed shape while preserving the
+    // provider tag needed by the shared catalogue's playback path.
+    m.provider = feed.provider === 'xtream' ? 'xtream' : 'stalker';
+    m.categoryId = String(row.category_id ?? '');
+    m.playable = kind === 'vod' && (feed.provider === 'xtream' || enabled(row.cmd)) &&
+      !enabled(row.is_series) && !enabled(row.series);
     m.id = m.playable ? kind + ':' + row.id : String(row.id);
     m.feed = feed.id;
     m.connection = feed.name;
@@ -315,7 +321,7 @@ module.exports = function libraryWriter(decode) {
   // Keep provider playback and matching evidence. Descriptive metadata is
   // populated from TMDB after import, when a verified ID is available.
   function compactMetadata(m) {
-    const fields = ['name','o_name','providerTitle','year','imdb_id','tmdb_id','quality','cam',
+    const fields = ['name','o_name','providerTitle','year','imdb_id','tmdb_id','quality','cam','provider','categoryId',
       'languages','languageEvidence','audienceLanguages','subtitleLanguages','genres','poster',
       'category','kind','playable','id','feed','connection'];
     return { ...Object.fromEntries(fields.filter(field => m[field] !== undefined).map(field => [field, m[field]])),
@@ -343,6 +349,14 @@ module.exports = function libraryWriter(decode) {
         [kind, key, displayKey, m.year],
       ))
         if (compatible(m, row)) candidates.set(row.id, row);
+    // Providers often omit the year. Merge an exact title only when the
+    // catalogue has one yearless match; ambiguous remakes stay separate.
+    if (!candidates.size && !m.year && normal) {
+      const rows = await q(pool,
+        'SELECT * FROM vaultcast_stalker_library WHERE kind=? AND title_key=? AND year IS NULL LIMIT 2',
+        [kind, key]);
+      if (rows.length === 1 && compatible(m, rows[0])) candidates.set(rows[0].id, rows[0]);
+    }
     if (candidates.size > 100) candidates = new Map();
     if (previous) {
       const row = (

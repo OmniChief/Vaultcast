@@ -26,6 +26,13 @@ module.exports = function startStalkerWorkers(root, db) {
       delay: 60000,
       next: 0,
     },
+    {
+      name: 'xtream',
+      flag: 'xtream-library.enabled',
+      lock: 'xtream-library.worker.lock',
+      delay: 30000,
+      next: 0,
+    },
   ];
   let engines,
     revision,
@@ -61,6 +68,7 @@ module.exports = function startStalkerWorkers(root, db) {
     (engines ??= {
       catalogue: require('./stalker-catalogue')(guarded, root),
       updates: require('../NodeApp/stalker-updates')(guarded, root),
+      xtream: require('./xtream-library')(guarded, root),
     });
   async function heartbeats(version) {
     for (const worker of workers) {
@@ -87,6 +95,8 @@ module.exports = function startStalkerWorkers(root, db) {
       if (!flagsInitialized) {
         const state = await guarded.run(async (pool) => ({
           settings: await doc(pool, 'stalker-update-settings'),
+          xtream: await doc(pool, 'xtream-connections'),
+          xtreamImport: await doc(pool, 'xtream-library-import-v1', { jobs: {} }),
           jobs: await q(
             pool,
             "SELECT 1 FROM vaultcast_stalker_jobs WHERE status IN ('queued','running','partial','waiting') LIMIT 1",
@@ -101,6 +111,15 @@ module.exports = function startStalkerWorkers(root, db) {
         const catalogueFlag = join(runtime, 'stalker-library.enabled');
         if (state.jobs.length && !(await fs.stat(catalogueFlag).catch(() => null)))
           await fs.writeFile(catalogueFlag, '1', { mode: 0o600 });
+        const xtreamFlag = join(runtime, 'xtream-library.enabled');
+        const hasXtream = Object.values(state.xtream?.connections ?? {}).some(feed => feed && enabled(feed.enabled));
+        const enabledXtreamIds = new Set(Object.values(state.xtream?.connections ?? {})
+          .filter(feed => feed && enabled(feed.enabled)).map(feed => String(feed.id)));
+        const needsXtreamCleanup = Object.values(state.xtreamImport.jobs ?? {}).some(job =>
+          job && !enabledXtreamIds.has(String(job.feedId)) && job.status !== 'cleaned');
+        if ((hasXtream || needsXtreamCleanup) && !(await fs.stat(xtreamFlag).catch(() => null)))
+          await fs.writeFile(xtreamFlag, '1', { mode: 0o600 });
+        else if (!hasXtream && !needsXtreamCleanup) await fs.unlink(xtreamFlag).catch(() => {});
         flagsInitialized = true;
       }
       await heartbeats(version);
@@ -110,9 +129,11 @@ module.exports = function startStalkerWorkers(root, db) {
       if (!recentActivity && Date.now() >= nextCatalogueCheck &&
           (Date.now() >= nextTitles || Date.now() >= nextTrending)) {
         nextCatalogueCheck = Date.now() + 30000;
-        cataloguePending = await guarded.run(async pool =>
-          (await q(pool, "SELECT 1 FROM vaultcast_stalker_jobs WHERE status IN ('queued','running','partial','waiting') LIMIT 1")).length > 0
-        ).catch(() => true);
+        cataloguePending = await guarded.run(async pool => {
+          const jobs = await q(pool, "SELECT 1 FROM vaultcast_stalker_jobs WHERE status IN ('queued','running','partial','waiting') LIMIT 1");
+          const xtream = await doc(pool, 'xtream-library-import-v1', { jobs: {} });
+          return jobs.length > 0 || Object.values(xtream.jobs ?? {}).some(job => job?.status === 'running');
+        }).catch(() => true);
       }
       const catalogueBusy = !!recentActivity || cataloguePending;
       if (!enrichmentLoaded) {
@@ -200,12 +221,15 @@ module.exports = function startStalkerWorkers(root, db) {
             const { trendingCatalogue, popularCatalogue, prepareCatalogue } = require('../NodeApp/stalker-browse');
             const { savedFeeds } = require('../NodeApp/stalker-feeds');
             const feeds = savedFeeds(await doc(pool, 'live_iptv')).filter(feed => enabled(feed.enabled));
+            const xtream = await doc(pool, 'xtream-connections');
+            const catalogueFeeds = feeds.concat(Object.values(xtream.connections ?? {}).filter(feed => feed && enabled(feed.enabled))
+              .map(feed => ({ ...feed, id: 'xtream:' + feed.id, provider: 'xtream' })));
             for (const kind of ['vod', 'series']) {
               const rows = await q(pool, 'SELECT 1 FROM vaultcast_stalker_library WHERE kind=? AND available=1 LIMIT 1', [kind]);
               if (rows.length) {
                 await trendingCatalogue(pool, kind).catch(() => {});
                 await popularCatalogue(pool, kind).catch(() => {});
-                await prepareCatalogue(pool, root, feeds, kind, db.services().decode).catch(() => {});
+                await prepareCatalogue(pool, root, catalogueFeeds, kind, db.services().decode).catch(() => {});
               }
             }
           }).catch(() => {}).finally(() => { trendingRunning = false; });
@@ -264,7 +288,7 @@ module.exports = function startStalkerWorkers(root, db) {
         try {
           const result = await engines[worker.name].tick(controller.signal);
           // Leave a short interval for interactive requests between catalogue slices.
-          worker.next = Date.now() + (worker.name === 'catalogue' && result.busy ? 3000 : worker.delay);
+          worker.next = Date.now() + (['catalogue', 'xtream'].includes(worker.name) && result.busy ? 3000 : worker.delay);
         } catch (error) {
           worker.next = Date.now() + worker.delay;
         } finally {
@@ -285,6 +309,7 @@ module.exports = function startStalkerWorkers(root, db) {
   return {
     active: () => running || operations > 0,
     wake: () => {
+      flagsInitialized = false;
       for (const worker of workers) worker.next = 0;
       void tick();
     },
